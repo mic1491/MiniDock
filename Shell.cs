@@ -201,7 +201,30 @@ static class Shell
         return ime != 0 && SendMessageTimeout(ime, 0x283, command, value, 2, 50, out result) != 0;
     }
 
+    // ───── 桌面圖示 ─────
+
+    static nint DesktopView
+    {
+        get
+        {
+            nint view = FindWindowEx(FindWindow("Progman", null), 0, "SHELLDLL_DefView", null);
+            for (nint w = 0; view == 0 && (w = FindWindowEx(0, w, "WorkerW", null)) != 0;) view = FindWindowEx(w, 0, "SHELLDLL_DefView", null);
+            return view;
+        }
+    }
+
+    /// <summary>與桌面右鍵「檢視 → 顯示桌面圖示」是同一個設定，所以沒有 MiniDock 也能還原。</summary>
+    public static bool DesktopIcons => IsWindowVisible(FindWindowEx(DesktopView, 0, "SysListView32", null));
+    public static void ToggleDesktopIcons() => PostMessage(DesktopView, 0x111, 0x7402, 0);
+
     // ───── 資源回收筒 ─────
+
+    /// <summary>移到資源回收筒（可復原）；無法復原的位置，例如網路磁碟，Windows 會先警告。</summary>
+    public static void Recycle(string[] files) => Media.Background(() =>
+    {
+        var operation = new FILEOPERATION { Function = 3, From = string.Join('\0', files) + "\0\0", Flags = 0x40 | 0x4000 };
+        SHFileOperation(ref operation);
+    });
 
     public static long RecycleBinCount()
     {
@@ -420,6 +443,8 @@ static class Shell
     [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; }
     [StructLayout(LayoutKind.Sequential)] struct APPBARDATA { public int Size; public nint Hwnd; public int Message, Edge; public RECT Rect; public nint Param; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] struct THUMBNAIL { public int Flags; public RECT Target, Source; public byte Opacity; public int Visible, ClientOnly; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct FILEOPERATION { public nint Hwnd; public int Function; public string From; public string? To; public ushort Flags; public int Aborted; public nint Mappings; public string? Title; }
     [StructLayout(LayoutKind.Sequential)] struct RECYCLEINFO { public int Size; public long Bytes, Count; }
     [StructLayout(LayoutKind.Sequential)] struct PropertyKey { public Guid Format; public int Id; }
     [StructLayout(LayoutKind.Sequential)] struct PropVariant { public short Type, R1, R2, R3; public nint Data, Data2; }
@@ -448,6 +473,8 @@ static class Shell
     [DllImport("shell32")] static extern nint SHAppBarMessage(int message, ref APPBARDATA data);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string? root, ref RECYCLEINFO info);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(nint owner, string? root, int flags);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref FILEOPERATION operation);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
     [DllImport("imm32")] static extern nint ImmGetDefaultIMEWnd(nint h);
     [DllImport("user32")] static extern nint GetKeyboardLayout(int thread);
     [DllImport("user32")] static extern nint SendMessageTimeout(nint h, int message, nint w, nint l, int flags, int timeout, out nint result);

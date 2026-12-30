@@ -47,6 +47,8 @@ class DockWindow : Window
     WindowPreview? windows;             // 執行中程式的視窗預覽
     Item? quiet;
     int hoverTicks;
+    bool dropping;                      // 有檔案正拖在 Dock 上方
+    Item? dropTarget;
     Shell.AppBar space = null!;
     BitmapSource? glass;
     string lookKey = "";
@@ -76,6 +78,13 @@ class DockWindow : Window
         {
             settings.Pins.Insert(Math.Min(1, settings.Pins.Count), Shell.Launcher);
             settings.AppsPinned = true;
+            settings.Save();
+        }
+        if (!settings.DesktopPinned)
+        {
+            settings.Pins.Remove(Widgets.Desktop);
+            settings.Pins.Insert(Math.Min(2, settings.Pins.Count), Widgets.Desktop);
+            settings.DesktopPinned = true;
             settings.Save();
         }
         foreach (var id in settings.Pins) items.Add(new(id, true));
@@ -429,7 +438,7 @@ class DockWindow : Window
             dc.DrawVideo(video, new Rect(x - w / 2, bottom - s / 2 - h / 2, w, h));
             dc.Pop();
         }
-        if (item == pressed && dragged == null) dc.DrawGeometry(Ink(0, 0.3), null, Look.Squircle(new Rect(x - s / 2, bottom - s, s, s)));
+        if (item == pressed && dragged == null || item == dropTarget) dc.DrawGeometry(Ink(0, 0.3), null, Look.Squircle(new Rect(x - s / 2, bottom - s, s, s)));
         dc.Pop();
     }
 
@@ -442,7 +451,7 @@ class DockWindow : Window
         double k = large ? Math.Min(PreviewWidth / imageWidth, PreviewHeight / imageHeight) : 0;
         (imageWidth, imageHeight) = (imageWidth * k, imageHeight * k);
 
-        var text = Look.Text(Widgets.Label(item.Id) ?? (item.Photo == null ? item.Name : Path.GetFileName(item.Photo)), 13, dark ? Brushes.White : Ink(25, 1), dpi);
+        var text = Look.Text((item != dropTarget ? Widgets.Label(item.Id) : item.Id == Shell.RecycleBin ? "移到資源回收筒" : $"用「{item.Name}」開啟") ?? (item.Photo == null ? item.Name : Path.GetFileName(item.Photo)), 13, dark ? Brushes.White : Ink(25, 1), dpi);
         text.MaxTextWidth = PreviewWidth;
         text.MaxLineCount = 1;
         text.Trimming = TextTrimming.CharacterEllipsis;
@@ -513,7 +522,7 @@ class DockWindow : Window
 
     void Click(Item item)
     {
-        (quiet, bool folder) = (item, Directory.Exists(item.Id));
+        (quiet, bool folder) = (item, item.Id == Widgets.Desktop || Directory.Exists(item.Id));
         CloseWindowPreview();
         if (item.Id != Shell.Launcher && !folder) launcher?.Close();
         if (folder) { ToggleLauncher(item.Id, Left + item.X); return; }
@@ -529,6 +538,7 @@ class DockWindow : Window
         switch (item.Id)
         {
             case Shell.Launcher: ToggleLauncher(item.Id, screen.Left + screen.Width / 2); return;
+            case Widgets.Desktop: ToggleLauncher(item.Id, Left + item.X); return;
             case Widgets.Calendar: Shell.OpenCalendar(); return;
             case Widgets.Clock: Shell.Launch("ms-clock:"); return;
             case Widgets.Music: Player.Command(0); return;
@@ -569,7 +579,7 @@ class DockWindow : Window
         var cursor = Shell.Cursor();
         cursor = new(cursor.X / dpi, cursor.Y / dpi);
         if (hover != quiet) quiet = null; // 點過之後，移開再回來才重新顯示
-        bool blocked = hidden || menuOpen || pressed != null || launcher != null;
+        bool blocked = hidden || menuOpen || dropping || pressed != null || launcher != null;
         var wanted = blocked ? null : windows?.Contains(cursor) == true && hover == null ? windows.Item : hover != null && hover != quiet && hover.Windows.Count > 0 ? hover : null;
         if (wanted == windows?.Item && (wanted == null || wanted.Windows.SequenceEqual(windows!.Windows))) { hoverTicks = 0; return; }
         if (!blocked && ++hoverTicks < (windows == null ? 4 : 2)) return;
@@ -609,8 +619,41 @@ class DockWindow : Window
         settings.Save();
     }
 
+    // ───── 從外面拖檔案進來 ─────
+
+    /// <summary>放在資源回收筒上 = 刪除，放在程式上 = 用它開啟；放在圖示之間或其他圖示上則是釘選（null）。</summary>
+    Item? DropTarget(DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(Launcher.DragFormat) || e.Data.GetData(DataFormats.FileDrop) is not string[] files) return null;
+        var p = e.GetPosition(this);
+        var item = items.Find(i => Math.Abs(p.X - i.X) < i.Size * 0.32);
+        if (item?.Id == Shell.RecycleBin) return item;
+        bool documents = files.All(f => File.Exists(f) && Path.GetExtension(f).ToLowerInvariant() is not (".exe" or ".lnk" or ".url"));
+        return documents && item?.Id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true ? item : null;
+    }
+
+    protected override void OnDragOver(DragEventArgs e)
+    {
+        (dropping, dropTarget) = (true, DropTarget(e));
+        e.Effects = (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : DragDropEffects.Copy; // 絕不回報「移動」，否則來源程式會自行刪除檔案
+        e.Handled = true;
+        Wake();
+    }
+
+    protected override void OnDragLeave(DragEventArgs e) { (dropping, dropTarget) = (false, null); Wake(); }
+
     protected override void OnDrop(DragEventArgs e)
     {
+        OnDragOver(e);
+        var target = dropTarget;
+        (dropping, dropTarget) = (false, null);
+        if (target != null)
+        {
+            var files = (string[])e.Data.GetData(DataFormats.FileDrop); // 原始路徑：丟掉捷徑時只刪捷徑，不會動到原本的程式
+            if (target.Id == Shell.RecycleBin) Shell.Recycle(files);
+            else if (Shell.Launch(target.Id, string.Join(' ', files.Select(f => $"\"{f}\"")))) target.BounceTime = 0;
+            return;
+        }
         foreach (var id in e.Data.GetData(Launcher.DragFormat) is string app ? [app] : Shell.DroppedIds(e.Data))
         {
             var item = items.Find(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
@@ -640,6 +683,11 @@ class DockWindow : Window
                 entries.Add("下一首", () => Player.Command(1));
             }
             else entries.Add(item.Windows.Count > 0 ? "開啟新視窗" : "開啟", () => Open(item));
+            if (item.Id == Widgets.Desktop)
+            {
+                entries.Add("開啟桌面資料夾", () => Shell.Launch(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
+                entries.Add("隱藏桌面圖示", Shell.ToggleDesktopIcons, !Shell.DesktopIcons);
+            }
             if (item.Id == Widgets.Weather) entries.Add("設定城市⋯", AskCity);
             if (Media.IsVideo(item.Id))
             {
@@ -660,7 +708,7 @@ class DockWindow : Window
         }
         if (hover == null || hover.Id == Shell.Launcher || Widgets.Name(hover.Id) != null)
         {
-            foreach (var (id, name) in Widgets.All) entries.Add(name + "小工具", () => ToggleWidget(id), items.Any(i => i.Id == id));
+            foreach (var (id, name) in Widgets.All) entries.Add("顯示" + name, () => ToggleWidget(id), items.Any(i => i.Id == id));
             entries.Add(new Separator());
         }
         entries.Add("工作管理員", () => Shell.Launch("taskmgr.exe"));

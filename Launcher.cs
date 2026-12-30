@@ -10,7 +10,7 @@ using System.Windows.Threading;
 
 namespace MiniDock;
 
-record AppEntry(string Id, string Name, BitmapSource Tile);
+record AppEntry(string Id, string Name, string Group, BitmapSource Tile);
 
 /// <summary>啟動台，也用來展開資料夾：置中顯示在 Dock 上方。圖示由背景執行緒逐一載入，關閉後全部釋放。</summary>
 class Launcher : Window
@@ -23,11 +23,11 @@ class Launcher : Window
 
     public readonly string Id;
 
-    /// <param name="id">Shell.Launcher，或要展開的資料夾。</param>
+    /// <param name="id">Shell.Launcher，Widgets.Desktop（依類型分組），或要展開的資料夾。</param>
     public Launcher(string id, double center, BitmapSource? glass, bool dark, Rect screen, Rect dock, double dpi)
     {
         Id = id;
-        bool folder = id != Shell.Launcher;
+        bool desktop = id == Widgets.Desktop, folder = !desktop && id != Shell.Launcher;
         Title = "MiniDock Launcher";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -45,6 +45,11 @@ class Launcher : Window
 
         var root = (Grid)System.Windows.Markup.XamlReader.Parse("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+              <Grid.Resources>
+                <DataTemplate x:Key="Head">
+                  <TextBlock Margin="10,8,0,6" FontSize="13" FontWeight="SemiBold"><Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding ItemCount, Mode=OneWay}" FontWeight="Normal" /></TextBlock>
+                </DataTemplate>
+              </Grid.Resources>
               <Border x:Name="Glass" CornerRadius="24" />
               <Border x:Name="Tint" CornerRadius="24" BorderThickness="1" BorderBrush="#50FFFFFF" />
               <DockPanel Margin="22,18,22,10">
@@ -57,7 +62,7 @@ class Launcher : Window
                 </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Hidden" Focusable="False">
                   <ItemsControl x:Name="List">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel HorizontalAlignment="Center" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel HorizontalAlignment="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate><DataTemplate>
                       <Border x:Name="Cell" Width="102" Height="112" CornerRadius="12" Background="Transparent">
                         <StackPanel>
@@ -75,13 +80,19 @@ class Launcher : Window
         ((Border)root.FindName("Glass")).Background = Look.GlassBrush(glass, screen, new(Left, Top, Width, Height));
         ((Border)root.FindName("Tint")).Background = new SolidColorBrush(dark ? Color.FromArgb(150, 24, 24, 30) : Color.FromArgb(150, 255, 255, 255));
         Content = root;
-        if (folder) ((TextBlock)root.FindName("Hint")).Text = Shell.Name(id);
+        if (folder || desktop) ((TextBlock)root.FindName("Hint")).Text = Shell.Name(id);
 
         var list = (ItemsControl)root.FindName("List");
         var search = (TextBox)root.FindName("Search");
         var view = CollectionViewSource.GetDefaultView(apps);
         view.Filter = a => ((AppEntry)a).Name.Contains(search.Text, StringComparison.CurrentCultureIgnoreCase);
+        list.Tag = desktop ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         list.ItemsSource = view;
+        if (desktop)
+        {
+            view.GroupDescriptions.Add(new PropertyGroupDescription("Group"));
+            list.GroupStyle.Add(new GroupStyle { HeaderTemplate = (DataTemplate)root.FindResource("Head") });
+        }
         search.TextChanged += (_, _) =>
         {
             ((UIElement)root.FindName("Hint")).Visibility = search.Text == "" ? Visibility.Visible : Visibility.Hidden;
@@ -114,10 +125,10 @@ class Launcher : Window
 
     void Load(int size)
     {
-        foreach (var (id, name) in Id == Shell.Launcher ? Shell.InstalledApps() : Media.Recent(Id))
+        foreach (var (id, name, group) in Id == Widgets.Desktop ? Media.DesktopStacks() : (Id == Shell.Launcher ? Shell.InstalledApps() : Media.Recent(Id)).Select(a => (a.Id, a.Name, "")))
         {
             if (closed) break;
-            var entry = new AppEntry(id, name, Look.TileFor(id, name, size));
+            var entry = new AppEntry(id, name, group, Look.TileFor(id, name, size));
             Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { if (!closed) apps.Add(entry); });
         }
     }

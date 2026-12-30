@@ -6,9 +6,11 @@ namespace MiniDock;
 /// <summary>Dock 上的照片與影片。縮圖由 Windows 產生並快取，所以不必載入原始大圖。</summary>
 static class Media
 {
+    const string Photos = ".jpg .jpeg .png .gif .bmp .webp .heic .tif .tiff", Videos = ".mp4 .m4v .mov .wmv .avi .mkv";
+
     static bool Is(string path, string types) => types.Split(' ').Contains(Path.GetExtension(path).ToLowerInvariant());
-    public static bool IsPhoto(string path) => Is(path, ".jpg .jpeg .png .gif .bmp .webp .heic .tif .tiff");
-    public static bool IsVideo(string path) => Is(path, ".mp4 .m4v .mov .wmv .avi .mkv");
+    public static bool IsPhoto(string path) => Is(path, Photos);
+    public static bool IsVideo(string path) => Is(path, Videos);
 
     /// <summary>資料夾中 current 的下一張（依檔名循環）；沒有照片或讀不到則為 null。</summary>
     public static string? NextPhoto(string folder, string? current)
@@ -27,14 +29,35 @@ static class Media
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    static readonly (string Name, string Types)[] Kinds =
+    [
+        ("圖片", Photos + " .svg .psd .ai"), ("影片", Videos + " .webm"), ("音樂", ".mp3 .m4a .wav .flac .aac .ogg"),
+        ("文件", ".pdf .doc .docx .xls .xlsx .csv .ppt .pptx .odt .ods .odp .txt .md .rtf"), ("壓縮檔", ".zip .7z .rar .tar .gz .iso"),
+        ("程式與捷徑", ".exe .lnk .url .msi .bat .cmd .ps1 .appref-ms"), ("其他", ""), ("資料夾", ""),
+    ];
+
+    /// <summary>桌面上的項目依類型分組，同組內最近修改的在前。只讀取，不搬動任何檔案。</summary>
+    public static List<(string Id, string Name, string Group)> DesktopStacks()
+    {
+        var files = new List<FileSystemInfo>();
+        foreach (var place in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }) // 自己的與所有使用者共用的桌面
+            try { files.AddRange(Visible(Environment.GetFolderPath(place))); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        int Kind(FileSystemInfo f) => f is DirectoryInfo ? Kinds.Length - 1 : Array.FindIndex(Kinds, k => Is(f.Name, k.Types)) is var i and >= 0 ? i : Kinds.Length - 2;
+        return [.. files.OrderBy(Kind).ThenByDescending(f => f.LastWriteTimeUtc).Take(300)
+            .Select(f => (f.FullName, f.Extension.ToLowerInvariant() is ".lnk" or ".url" ? Path.GetFileNameWithoutExtension(f.Name) : f.Name, Kinds[Kind(f)].Name))];
+    }
+
+    static IEnumerable<FileSystemInfo> Visible(string folder) =>
+        new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0);
+
     /// <summary>資料夾裡最近修改的項目；第一個是資料夾本身。</summary>
     public static List<(string Id, string Name)> Recent(string folder)
     {
         var list = new List<(string, string)> { (folder, "開啟資料夾") };
         try
         {
-            list.AddRange(new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
-                .OrderByDescending(f => f.LastWriteTimeUtc).Take(40).Select(f => (f.FullName, f.Name)));
+            list.AddRange(Visible(folder).OrderByDescending(f => f.LastWriteTimeUtc).Take(40).Select(f => (f.FullName, f.Name)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return list;

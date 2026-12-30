@@ -13,6 +13,7 @@ class Settings
     public List<string> Slideshows { get; set; } = [];   // 正在輪播照片的資料夾
     public string City { get; set; } = "";               // 天氣小工具的城市
     public bool AppsPinned { get; set; }                 // 是否已加入「應用程式」圖示（只加一次，移除後不再出現）
+    public bool DesktopPinned { get; set; }              // 同上，「桌面疊放」
     public bool ReserveSpace { get; set; } = true;       // 保留 Dock 的空間；關閉則被視窗蓋到時自動隱藏
     public bool MenuBar { get; set; } = true;            // 頂部選單列
     public bool HideTaskbar { get; set; }

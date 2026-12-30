@@ -13,8 +13,8 @@ namespace MiniDock;
 /// <summary>會更新的圖示：日曆、時鐘、天氣、音樂。只有內容改變時才重畫。</summary>
 static class Widgets
 {
-    public const string Calendar = "minidock:calendar", Clock = "minidock:clock", Weather = "minidock:weather", Music = "minidock:music";
-    public static readonly (string Id, string Name)[] All = [(Calendar, "日曆"), (Clock, "時鐘"), (Weather, "天氣"), (Music, "音樂")];
+    public const string Calendar = "minidock:calendar", Clock = "minidock:clock", Weather = "minidock:weather", Music = "minidock:music", Desktop = "minidock:desktop";
+    public static readonly (string Id, string Name)[] All = [(Desktop, "桌面疊放"), (Calendar, "日曆"), (Clock, "時鐘"), (Weather, "天氣"), (Music, "音樂")];
 
     public static string? Name(string id) => All.FirstOrDefault(w => w.Id == id).Name;
 
@@ -44,6 +44,7 @@ static class Widgets
         using (var dc = visual.RenderOpen())
             switch (id)
             {
+                case Desktop: DrawDesktop(dc); break;
                 case Calendar: DrawCalendar(dc); break;
                 case Clock: DrawClock(dc); break;
                 case Weather: DrawWeather(dc); break;
@@ -63,6 +64,15 @@ static class Widgets
         var t = Look.Text(text, size, brush, 1);
         t.SetFontWeight(weight);
         dc.DrawText(t, new Point(128 - t.Width / 2, y - t.Height / 2));
+    }
+
+    static void DrawDesktop(DrawingContext dc)
+    {
+        dc.DrawRectangle(Fade(0x5AC8FA, 0x2D6BE0), null, Full);
+        for (int i = 0; i < 3; i++) // 疊起來的三張紙
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb((byte)(110 + i * 72), 255, 255, 255)), null, new Rect(74 - i * 14, 50 + i * 26, 108 + i * 28, 104), 16, 16);
+        for (int i = 0; i < 3; i++)
+            dc.DrawLine(Round(new SolidColorBrush(Rgb(0x8FB4EE)), 9), new(72, 130 + i * 24), new(i == 2 ? 130 : 184, 130 + i * 24));
     }
 
     static void DrawCalendar(DrawingContext dc)
