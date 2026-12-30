@@ -1,0 +1,493 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+
+namespace MiniDock;
+
+/// <summary>所有 Windows API 呼叫。程式以 Id 識別：exe 路徑，或 shell:AppsFolder\AUMID（市集 App）。</summary>
+static class Shell
+{
+    const string Apps = @"shell:AppsFolder\";
+    public const string Launcher = "minidock:apps", RecycleBin = "shell:RecycleBinFolder";
+
+    // ───── 視窗 ─────
+
+    /// <summary>列出工作列會顯示的視窗，依 Z 順序由上到下。</summary>
+    public static List<(nint Hwnd, string Id)> Windows()
+    {
+        var list = new List<(nint, string)>();
+        EnumWindows((h, _) =>
+        {
+            long ex = GetWindowLongPtr(h, -20);
+            bool tool = (ex & 0x80) != 0, app = (ex & 0x40000) != 0, noActivate = (ex & 0x08000000) != 0;
+            if (IsWindowVisible(h) && GetWindowTextLength(h) > 0 && !tool
+                && (app || (GetWindow(h, 4) == 0 && !noActivate))
+                && (DwmGetWindowAttribute(h, 14, out int cloaked, 4) != 0 || cloaked == 0)
+                && AppId(h) is { } id)
+                list.Add((h, id));
+            return true;
+        }, 0);
+        return list;
+    }
+
+    static string? AppId(nint hwnd)
+    {
+        GetWindowThreadProcessId(hwnd, out int pid);
+        if (pid == Environment.ProcessId) return null;
+        nint process = OpenProcess(0x1000, false, pid);
+        if (process == 0) return null;
+        try
+        {
+            var text = new StringBuilder(1024);
+            int length = text.Capacity;
+            if (GetApplicationUserModelId(process, ref length, text) == 0) return Apps + text;
+            length = text.Capacity;
+            if (!QueryFullProcessImageName(process, 0, text, ref length)) return null;
+            var path = text.ToString();
+            return path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) ? FrameAppId(hwnd) : path;
+        }
+        finally { CloseHandle(process); }
+    }
+
+    /// <summary>UWP 視窗都屬於 ApplicationFrameHost，真正的 App 要從視窗屬性讀。</summary>
+    static string? FrameAppId(nint hwnd)
+    {
+        var iid = typeof(IPropertyStore).GUID;
+        if (SHGetPropertyStoreForWindow(hwnd, ref iid, out var store) != 0) return null;
+        var key = new PropertyKey { Format = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+        store.GetValue(ref key, out var value);
+        var id = value.Type == 31 ? Marshal.PtrToStringUni(value.Data) : null;
+        PropVariantClear(ref value);
+        Marshal.ReleaseComObject(store);
+        return id is null ? null : Apps + id;
+    }
+
+    public static void Activate(nint hwnd)
+    {
+        if (IsIconic(hwnd)) ShowWindowAsync(hwnd, 9);
+        SetForegroundWindow(hwnd);
+    }
+
+    public static void Minimize(nint hwnd) => ShowWindowAsync(hwnd, 6);
+    public static void Close(nint hwnd) => PostMessage(hwnd, 0x10, 0, 0);
+
+    /// <summary>不搶焦點、不出現在 Alt+Tab。</summary>
+    public static void MakeOverlay(nint hwnd) =>
+        SetWindowLongPtr(hwnd, -20, GetWindowLongPtr(hwnd, -20) | 0x08000000 | 0x80);
+
+    /// <summary>視窗的實際範圍（像素，不含陰影）；最小化則為空。</summary>
+    public static Rect Bounds(nint hwnd)
+    {
+        if (IsIconic(hwnd)) return Rect.Empty;
+        if (DwmGetWindowAttribute(hwnd, 9, out RECT r, 16) != 0) GetWindowRect(hwnd, out r);
+        return r.ToRect();
+    }
+
+    /// <summary>前景是否為全螢幕遊戲／影片：蓋滿主螢幕、沒有標題列，且不是桌面。</summary>
+    public static bool IsFullscreen() =>
+        ActiveApp() is ({ } h and not 0, _) && (GetWindowLongPtr(h, -16) & 0xC00000) != 0xC00000 && Bounds(h).Contains(PrimaryMonitor().Screen);
+
+    /// <summary>使用中的程式；桌面為 (0, "")，工作列或 MiniDock 自己則為 null（沿用上一個）。</summary>
+    public static (nint, string)? ActiveApp()
+    {
+        nint h = GetForegroundWindow();
+        var name = new StringBuilder(64);
+        GetClassName(h, name, 64);
+        if (name.ToString() is "Progman" or "WorkerW" or "#32769") return (0, "");
+        return h == 0 || name.ToString() == "Shell_TrayWnd" || AppId(h) is not { } id ? null : (h, id);
+    }
+
+    public static string WindowTitle(nint hwnd)
+    {
+        var text = new StringBuilder(256);
+        GetWindowText(hwnd, text, 256);
+        return text.ToString();
+    }
+
+    public static void ToggleMaximize(nint hwnd) => ShowWindowAsync(hwnd, IsZoomed(hwnd) ? 9 : 3);
+
+    public static void RoundCorners(nint hwnd) { int round = 2; DwmSetWindowAttribute(hwnd, 33, ref round, 4); } // Windows 11
+
+    /// <summary>把 source 的即時畫面等比例顯示在 hwnd 的 area（像素）中央；失敗則傳回 0。</summary>
+    public static nint ShowThumbnail(nint hwnd, nint source, Rect area)
+    {
+        if (DwmRegisterThumbnail(hwnd, source, out nint id) != 0) return 0;
+        if (DwmQueryThumbnailSourceSize(id, out var size) != 0 || size.X <= 0 || size.Y <= 0) return id;
+        double k = Math.Min(area.Width / size.X, area.Height / size.Y), x = area.X + (area.Width - size.X * k) / 2, y = area.Y + (area.Height - size.Y * k) / 2;
+        var properties = new THUMBNAIL { Flags = 1 | 8, Visible = 1, Target = new() { L = (int)x, T = (int)y, R = (int)(x + size.X * k), B = (int)(y + size.Y * k) } };
+        DwmUpdateThumbnailProperties(id, ref properties);
+        return id;
+    }
+
+    public static void HideThumbnail(nint id) { if (id != 0) DwmUnregisterThumbnail(id); }
+
+    // ───── 螢幕、滑鼠、工作列 ─────
+
+    public static (Rect Screen, Rect Work) PrimaryMonitor()
+    {
+        var info = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
+        GetMonitorInfo(MonitorFromPoint(default, 1), ref info);
+        return (info.Monitor.ToRect(), info.Work.ToRect());
+    }
+
+    public static Point Cursor() { GetCursorPos(out var p); return new(p.X, p.Y); }
+
+    /// <summary>電量百分比（沒有電池為 -1）與是否接上電源。</summary>
+    public static (int Percent, bool Charging) Battery()
+    {
+        var s = new byte[12];
+        return GetSystemPowerStatus(s) && (s[1] & 128) == 0 && s[2] <= 100 ? (s[2], s[0] == 1) : (-1, false);
+    }
+
+    /// <summary>送出 Win（+ Ctrl）+ 按鍵，用來操作系統自己的面板與虛擬桌面。</summary>
+    public static void WinKey(char key, bool ctrl = false)
+    {
+        int extended = key is '\x25' or '\x27' ? 1 : 0; // 方向鍵
+        keybd_event(0x5B, 0, 0, 0);
+        if (ctrl) keybd_event(0x11, 0, 0, 0);
+        keybd_event((byte)key, 0, extended, 0);
+        keybd_event((byte)key, 0, extended | 2, 0);
+        if (ctrl) keybd_event(0x11, 0, 2, 0);
+        keybd_event(0x5B, 0, 2, 0);
+    }
+
+    /// <summary>通知與行事曆面板。</summary>
+    public static void OpenCalendar() => WinKey(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? 'N' : 'A');
+
+    // ───── 常駐圖示 ─────
+
+    static nint TrayPanel => FindWindow("TopLevelWindowForOverflowXamlIsland", null) is var h and not 0 ? h : FindWindow("NotifyIconOverflowWindow", null); // Win11／Win10
+
+    public static bool TrayPanelOpen => IsWindowVisible(TrayPanel);
+
+    /// <summary>叫出 Windows 自己的「隱藏的圖示」面板，再移到指定的右上角（像素）。</summary>
+    public static async void OpenTrayPanel(int right, int top)
+    {
+        ShowWindowAsync(FindWindow("Shell_TrayWnd", null), 8); // 工作列被隱藏時收不到按鍵；面板關閉後會再藏起來
+        await Task.Delay(120);
+        WinKey('B');                                           // 焦點移到「顯示隱藏的圖示」
+        await Task.Delay(120);
+        keybd_event(0x0D, 0, 0, 0);
+        keybd_event(0x0D, 0, 2, 0);
+        for (int i = 0; i < 20 && !TrayPanelOpen; i++) await Task.Delay(50);
+        if (!TrayPanelOpen) return;
+        GetWindowRect(TrayPanel, out var r);
+        SetWindowPos(TrayPanel, -1, right - (r.R - r.L), top, 0, 0, 0x11); // 只移動，不改大小與焦點
+    }
+
+    // ───── 輸入法 ─────
+
+    public static int KeyboardLanguage(nint hwnd) => (int)GetKeyboardLayout(GetWindowThreadProcessId(hwnd, out _)) & 0xFFFF;
+
+    /// <summary>輸入法是否在中文（母語）模式；讀不到則為 null。</summary>
+    public static bool? ImeNative(nint hwnd) => ImeControl(hwnd, 1, 0, out nint mode) ? (mode & 1) != 0 : null;
+
+    public static void ToggleInputMode(nint hwnd)
+    {
+        if (ImeControl(hwnd, 1, 0, out nint mode)) ImeControl(hwnd, 2, mode ^ 1, out _);
+    }
+
+    /// <summary>有逾時限制，對方當機時不會拖住 MiniDock。</summary>
+    static bool ImeControl(nint hwnd, nint command, nint value, out nint result)
+    {
+        result = 0;
+        nint ime = ImmGetDefaultIMEWnd(hwnd);
+        return ime != 0 && SendMessageTimeout(ime, 0x283, command, value, 2, 50, out result) != 0;
+    }
+
+    // ───── 資源回收筒 ─────
+
+    public static long RecycleBinCount()
+    {
+        var info = new RECYCLEINFO { Size = Marshal.SizeOf<RECYCLEINFO>() };
+        return SHQueryRecycleBin(null, ref info) == 0 ? info.Count : 0;
+    }
+
+    /// <summary>由 Windows 自己詢問確認並顯示進度；放在另一個執行緒，刪除大量檔案時 Dock 不會卡住。</summary>
+    public static void EmptyRecycleBin()
+    {
+        var thread = new Thread(() => SHEmptyRecycleBin(0, null, 0)) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    static Rect Bar(int message, nint hwnd, int edge = 0, Rect r = default, nint param = 0) => Bar(message, hwnd, edge, r, param, out _);
+
+    static Rect Bar(int message, nint hwnd, int edge, Rect r, nint param, out nint result)
+    {
+        var d = new APPBARDATA
+        {
+            Size = Marshal.SizeOf<APPBARDATA>(), Hwnd = hwnd, Message = 0x8001, Edge = edge, Param = param,
+            Rect = new() { L = (int)r.Left, T = (int)r.Top, R = (int)r.Right, B = (int)r.Bottom },
+        };
+        result = SHAppBarMessage(message, ref d);
+        return d.Rect.ToRect();
+    }
+
+    public static bool TaskbarAutoHide
+    {
+        get { Bar(4, 0, 0, default, 0, out nint state); return (state & 1) != 0; }
+        set => Bar(10, FindWindow("Shell_TrayWnd", null), param: value ? 1 : 2);
+    }
+
+    public static void HideTaskbar()
+    {
+        nint bar = FindWindow("Shell_TrayWnd", null);
+        if (!IsWindowVisible(bar)) return;
+        TaskbarAutoHide = true; // 釋放它保留的螢幕空間
+        ShowWindowAsync(bar, 0);
+    }
+
+    public static void ShowTaskbar(bool autoHide)
+    {
+        ShowWindowAsync(FindWindow("Shell_TrayWnd", null), 5);
+        TaskbarAutoHide = autoHide;
+    }
+
+    /// <summary>在主螢幕上緣（1）或下緣（3）保留空間，最大化的視窗就不會和它重疊。</summary>
+    public class AppBar(nint hwnd, int edge)
+    {
+        nint taskbar;
+        Rect placed;
+
+        public Rect Reserve(double height)
+        {
+            nint current = FindWindow("Shell_TrayWnd", null);
+            if (current != 0 && current != taskbar) { (taskbar, placed) = (current, default); Bar(0, hwnd); } // 檔案總管重啟後要重新登記
+            var r = PrimaryMonitor().Screen;
+            Rect Strip() => new(r.X, edge == 1 ? r.Y : r.Bottom - height, r.Width, height);
+            r = Bar(2, hwnd, edge, Strip()); // 避開工作列
+            r = Strip();
+            if (r != placed) Bar(3, hwnd, edge, placed = r);
+            return r;
+        }
+
+        public void Release() { if (taskbar != 0) Bar(1, hwnd); taskbar = 0; }
+    }
+
+    // ───── 程式 ─────
+
+    public static bool Launch(string id, string arguments = "")
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(id)
+            {
+                UseShellExecute = true,
+                Arguments = arguments,
+                WorkingDirectory = (File.Exists(id) ? Path.GetDirectoryName(id) : null) ?? "",
+            })?.Dispose();
+            return true;
+        }
+        catch { return false; } // 程式已移除，或使用者取消 UAC
+    }
+
+    /// <summary>第一次執行：沿用工作列的釘選，再加上資源回收筒。</summary>
+    public static List<string> DefaultPins()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        var links = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.lnk").Select(Resolve) : [];
+        return [.. links.Prepend(explorer).Append(RecycleBin).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>所有已安裝的程式（與開始功能表相同），依名稱排序，最前面是「本機」。</summary>
+    public static List<(string Id, string Name)> InstalledApps()
+    {
+        var list = new List<(string Id, string Name)>();
+        try
+        {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+            foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
+            {
+                string name = item.Name, target = item.ExtendedProperty("System.Link.TargetParsingPath") as string ?? "";
+                string arguments = item.ExtendedProperty("System.Link.Arguments") as string ?? "";
+                bool exe = target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+                if (target != "" && !exe && File.Exists(target) || name.Contains("解除安裝") || name.Contains("uninstall", StringComparison.OrdinalIgnoreCase)) continue; // 說明文件、網址、移除程式
+                list.Add((exe && arguments == "" && File.Exists(target) ? target : Apps + item.Path, name)); // 用 exe 路徑才能和執行中的視窗對應
+            }
+        }
+        catch { } // 讀不到就只顯示已取得的項目
+        return [("shell:MyComputerFolder", "本機"), .. list.OrderBy(a => a.Name, StringComparer.CurrentCulture)];
+    }
+
+    /// <summary>從檔案總管或桌面拖進來的項目，包含「本機」「控制台」這類沒有路徑的系統項目。</summary>
+    public static List<string> DroppedIds(object data)
+    {
+        var ids = new List<string>();
+        if (SHCreateShellItemArrayFromDataObject((System.Runtime.InteropServices.ComTypes.IDataObject)data, typeof(IShellItemArray).GUID, out var items) != 0) return ids;
+        items.GetCount(out int count);
+        for (int i = 0; i < count; i++)
+        {
+            items.GetItemAt(i, out var item);
+            item.GetDisplayName(unchecked((int)0x80028000), out var name);
+            ids.Add(name.StartsWith("::") ? "shell:" + name : Resolve(name));
+        }
+        return ids;
+    }
+
+    /// <summary>捷徑 → 目標 exe，這樣才能和執行中的視窗對應。</summary>
+    public static string Resolve(string path)
+    {
+        if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return path;
+        try
+        {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            string target = shell.CreateShortcut(path).TargetPath;
+            if (File.Exists(target)) return target;
+            return Path.GetFileName(path) == "File Explorer.lnk"
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") : path;
+        }
+        catch { return path; }
+    }
+
+    public static string Name(string id)
+    {
+        if (id == Launcher) return "應用程式";
+        if (Widgets.Name(id) is { } widget) return widget;
+        try
+        {
+            if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                && FileVersionInfo.GetVersionInfo(id).FileDescription?.Trim() is { Length: > 0 } description) return description;
+            SHCreateItemFromParsingName(id, 0, typeof(IShellItem).GUID, out var item);
+            ((IShellItem)item).GetDisplayName(0, out var name);
+            return Path.GetExtension(name) is ".lnk" or ".exe" ? Path.GetFileNameWithoutExtension(name) : name;
+        }
+        catch { return Path.GetFileNameWithoutExtension(id); }
+    }
+
+    /// <summary>256px 圖示（預乘 Alpha）；照片與影片則為縮圖。</summary>
+    public static BitmapSource? Icon(string id, int size = 256)
+    {
+        nint bitmap = 0;
+        bool thumbnail = Media.IsPhoto(id) || Media.IsVideo(id);
+        try
+        {
+            SHCreateItemFromParsingName(id, 0, typeof(IShellItemImageFactory).GUID, out var item);
+            var factory = (IShellItemImageFactory)item;
+            if (thumbnail)
+                try { factory.GetImage(new() { X = size, Y = size }, 0x8, out bitmap); }
+                catch { thumbnail = false; } // 沒有縮圖，改用一般圖示
+            if (!thumbnail) factory.GetImage(new() { X = size, Y = size }, 0x4 | 0x1, out bitmap);
+            var source = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, null);
+            if (thumbnail) return new FormatConvertedBitmap(new FormatConvertedBitmap(source, PixelFormats.Bgr32, null, 0), PixelFormats.Pbgra32, null, 0); // 縮圖的 Alpha 不可靠，一律視為不透明
+            int w = source.PixelWidth, h = source.PixelHeight;
+            var pixels = new byte[w * h * 4];
+            source.CopyPixels(pixels, w * 4, 0);
+            return BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, w * 4);
+        }
+        catch { return null; }
+        finally { if (bitmap != 0) DeleteObject(bitmap); }
+    }
+
+    // ───── 系統設定 ─────
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    public static bool RunAtStartup
+    {
+        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("MiniDock") != null; }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) k.SetValue("MiniDock", $"\"{Environment.ProcessPath}\""); else k.DeleteValue("MiniDock", false);
+        }
+    }
+
+    public static bool DarkMode => Registry.GetValue(
+        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is not 1;
+
+    public static string Wallpaper()
+    {
+        var path = new StringBuilder(260);
+        SystemParametersInfo(0x73, 260, path, 0);
+        return path.ToString();
+    }
+
+    // ───── P/Invoke ─────
+
+    delegate bool EnumProc(nint hwnd, nint param);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int L, T, R, B; public readonly Rect ToRect() => new(L, T, Math.Max(0, R - L), Math.Max(0, B - T)); }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; }
+    [StructLayout(LayoutKind.Sequential)] struct APPBARDATA { public int Size; public nint Hwnd; public int Message, Edge; public RECT Rect; public nint Param; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] struct THUMBNAIL { public int Flags; public RECT Target, Source; public byte Opacity; public int Visible, ClientOnly; }
+    [StructLayout(LayoutKind.Sequential)] struct RECYCLEINFO { public int Size; public long Bytes, Count; }
+    [StructLayout(LayoutKind.Sequential)] struct PropertyKey { public Guid Format; public int Id; }
+    [StructLayout(LayoutKind.Sequential)] struct PropVariant { public short Type, R1, R2, R3; public nint Data, Data2; }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore { void GetCount(out int n); void GetAt(int i, out PropertyKey k); void GetValue(ref PropertyKey k, out PropVariant v); }
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        void BindToHandler(nint a, nint b, nint c, out nint d); void GetParent(out nint p);
+        void GetDisplayName(int kind, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+    }
+    [ComImport, Guid("B63EA76D-1F85-456F-A19C-48159EFA858B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemArray
+    {
+        void BindToHandler(); void GetPropertyStore(); void GetPropertyDescriptionList(); void GetAttributes();
+        void GetCount(out int count); void GetItemAt(int index, out IShellItem item);
+    }
+    [ComImport, Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemImageFactory { void GetImage(POINT size, int flags, out nint bitmap); }
+
+    [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string path, nint ctx, [MarshalAs(UnmanagedType.LPStruct)] Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object item);
+    [DllImport("shell32")] static extern int SHCreateShellItemArrayFromDataObject(System.Runtime.InteropServices.ComTypes.IDataObject data, [MarshalAs(UnmanagedType.LPStruct)] Guid iid, out IShellItemArray items);
+    [DllImport("shell32")] static extern int SHGetPropertyStoreForWindow(nint h, ref Guid iid, out IPropertyStore store);
+    [DllImport("shell32")] static extern nint SHAppBarMessage(int message, ref APPBARDATA data);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string? root, ref RECYCLEINFO info);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(nint owner, string? root, int flags);
+    [DllImport("imm32")] static extern nint ImmGetDefaultIMEWnd(nint h);
+    [DllImport("user32")] static extern nint GetKeyboardLayout(int thread);
+    [DllImport("user32")] static extern nint SendMessageTimeout(nint h, int message, nint w, nint l, int flags, int timeout, out nint result);
+    [DllImport("user32")] static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int height, int flags);
+    [DllImport("ole32")] static extern int PropVariantClear(ref PropVariant v);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(nint h, int attribute, out int value, int size);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(nint h, int attribute, out RECT value, int size);
+    [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(nint h, int attribute, ref int value, int size);
+    [DllImport("dwmapi")] static extern int DwmRegisterThumbnail(nint target, nint source, out nint id);
+    [DllImport("dwmapi")] static extern int DwmUnregisterThumbnail(nint id);
+    [DllImport("dwmapi")] static extern int DwmQueryThumbnailSourceSize(nint id, out POINT size);
+    [DllImport("dwmapi")] static extern int DwmUpdateThumbnailProperties(nint id, ref THUMBNAIL properties);
+    [DllImport("gdi32")] static extern bool DeleteObject(nint o);
+    [DllImport("kernel32")] static extern nint OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32")] static extern bool CloseHandle(nint h);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(nint p, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(nint p, ref int size, StringBuilder id);
+    [DllImport("user32")] static extern bool EnumWindows(EnumProc callback, nint param);
+    [DllImport("user32")] static extern bool IsWindowVisible(nint h);
+    [DllImport("user32")] public static extern bool IsIconic(nint h);
+    [DllImport("user32")] public static extern bool IsZoomed(nint h);
+    [DllImport("user32")] public static extern bool LockWorkStation();
+    [DllImport("powrprof")] public static extern bool SetSuspendState(bool hibernate, bool force, bool disableWake);
+    [DllImport("kernel32")] static extern bool GetSystemPowerStatus([Out] byte[] status);
+    [DllImport("user32")] static extern void keybd_event(byte key, byte scan, int flags, nint extra);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint h, StringBuilder text, int max);
+    [DllImport("user32")] static extern int GetWindowTextLength(nint h);
+    [DllImport("user32")] static extern nint GetWindow(nint h, int command);
+    [DllImport("user32")] static extern int GetWindowThreadProcessId(nint h, out int pid);
+    [DllImport("user32")] static extern nint GetWindowLongPtr(nint h, int index);
+    [DllImport("user32")] static extern nint SetWindowLongPtr(nint h, int index, nint value);
+    [DllImport("user32")] static extern bool GetWindowRect(nint h, out RECT r);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(nint h, StringBuilder name, int max);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint FindWindow(string cls, string? title);
+    [DllImport("user32")] public static extern nint GetForegroundWindow();
+    [DllImport("user32")] public static extern bool SetForegroundWindow(nint h);
+    [DllImport("user32")] static extern bool ShowWindowAsync(nint h, int command);
+    [DllImport("user32")] static extern bool PostMessage(nint h, int message, nint w, nint l);
+    [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32")] static extern nint MonitorFromPoint(POINT p, int flags);
+    [DllImport("user32")] static extern bool GetMonitorInfo(nint m, ref MONITORINFO info);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(int action, int param, StringBuilder value, int flags);
+}

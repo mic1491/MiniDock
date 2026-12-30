@@ -1,0 +1,62 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+
+namespace MiniDock;
+
+/// <summary>使用者設定，存於 %AppData%\MiniDock\settings.json</summary>
+class Settings
+{
+    public List<string>? Pins { get; set; }              // null = 第一次執行
+    public List<string> Slideshows { get; set; } = [];   // 正在輪播照片的資料夾
+    public string City { get; set; } = "";               // 天氣小工具的城市
+    public bool AppsPinned { get; set; }                 // 是否已加入「應用程式」圖示（只加一次，移除後不再出現）
+    public bool ReserveSpace { get; set; } = true;       // 保留 Dock 的空間；關閉則被視窗蓋到時自動隱藏
+    public bool MenuBar { get; set; } = true;            // 頂部選單列
+    public bool HideTaskbar { get; set; }
+    public bool TaskbarWasAutoHide { get; set; }         // 還原工作列時用
+
+    public static readonly string Folder =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MiniDock");
+    static readonly string FilePath = Path.Combine(Folder, "settings.json");
+
+    public static Settings Load()
+    {
+        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        catch { return new(); }
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(this));
+            File.Move(FilePath + ".tmp", FilePath, true); // 先寫暫存檔再取代，斷電也不會壞檔
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        using var mutex = new Mutex(true, "MiniDock.SingleInstance", out bool first);
+        if (!first) return;
+
+        // 軟體繪製：不載入顯示卡驅動，記憶體少很多，也不受驅動問題影響
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        var settings = Settings.Load();
+        try { new Application().Run(new DockWindow(settings)); }
+        catch (Exception e)
+        {
+            Directory.CreateDirectory(Settings.Folder);
+            File.WriteAllText(Path.Combine(Settings.Folder, "crash.log"), $"{DateTime.Now}\n{e}");
+        }
+        finally { if (settings.HideTaskbar) Shell.ShowTaskbar(settings.TaskbarWasAutoHide); }
+    }
+}
