@@ -411,4 +411,11 @@ static class Menus
         items.Add(item);
         return item;
     }
+
+    public static void AddSlider(this ItemCollection items, string text, double minimum, double maximum, double value, Action<double> changed)
+    {
+        var slider = new Slider { Minimum = minimum, Maximum = maximum, Value = value, Width = 130, IsMoveToPointEnabled = true };
+        slider.ValueChanged += (_, e) => changed(e.NewValue);
+        items.Add(new MenuItem { StaysOpenOnClick = true, Header = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = text, Width = 62, VerticalAlignment = VerticalAlignment.Center }, slider } } });
+    }
 }

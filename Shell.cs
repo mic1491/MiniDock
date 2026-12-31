@@ -77,9 +77,21 @@ static class Shell
     public static void Minimize(nint hwnd) => ShowWindowAsync(hwnd, 6);
     public static void Close(nint hwnd) => PostMessage(hwnd, 0x10, 0, 0);
 
-    /// <summary>不搶焦點、不出現在 Alt+Tab。</summary>
-    public static void MakeOverlay(nint hwnd) =>
-        SetWindowLongPtr(hwnd, -20, GetWindowLongPtr(hwnd, -20) | 0x08000000 | 0x80);
+    /// <summary>不搶焦點、不出現在 Alt+Tab；clickThrough = 滑鼠直接穿過。</summary>
+    public static void MakeOverlay(nint hwnd, bool clickThrough = false) =>
+        SetWindowLongPtr(hwnd, -20, GetWindowLongPtr(hwnd, -20) | 0x08000000 | 0x80 | (clickThrough ? 0x20 : 0));
+
+    /// <summary>請 Windows 告知哪個視窗正在工作列上閃爍（有新訊息）。公開 API，不需注入。</summary>
+    public static void WatchFlash(nint hwnd, Action<nint> flashed)
+    {
+        int message = RegisterWindowMessage("SHELLHOOK");
+        RegisterShellHookWindow(hwnd);
+        System.Windows.Interop.HwndSource.FromHwnd(hwnd)!.AddHook((nint h, int msg, nint w, nint l, ref bool handled) =>
+        {
+            if (msg == message && w == 0x8006 && l != GetForegroundWindow()) flashed(l);
+            return 0;
+        });
+    }
 
     /// <summary>視窗的實際範圍（像素，不含陰影）；最小化則為空。</summary>
     public static Rect Bounds(nint hwnd)
@@ -505,6 +517,8 @@ static class Shell
     [DllImport("user32")] static extern nint GetWindow(nint h, int command);
     [DllImport("user32")] static extern int GetWindowThreadProcessId(nint h, out int pid);
     [DllImport("user32")] static extern nint GetWindowLongPtr(nint h, int index);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string name);
+    [DllImport("user32")] static extern bool RegisterShellHookWindow(nint hwnd);
     [DllImport("user32")] static extern nint SetWindowLongPtr(nint h, int index, nint value);
     [DllImport("user32")] static extern bool GetWindowRect(nint h, out RECT r);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(nint h, StringBuilder name, int max);

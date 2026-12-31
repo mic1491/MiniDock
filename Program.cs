@@ -14,6 +14,9 @@ class Settings
     public string City { get; set; } = "";               // 天氣小工具的城市
     public bool AppsPinned { get; set; }                 // 是否已加入「應用程式」圖示（只加一次，移除後不再出現）
     public bool DesktopPinned { get; set; }              // 同上，「桌面疊放」
+    public bool ClockPinned { get; set; }                // 同上，「日曆」與「時鐘」
+    public double DockSize { get; set; } = 54;           // 圖示大小，36～88
+    public double Transparency { get; set; }             // 底板透明度，0 = 毛玻璃，1 = 只剩圖示
     public bool ReserveSpace { get; set; } = true;       // 保留 Dock 的空間；關閉則被視窗蓋到時自動隱藏
     public bool MenuBar { get; set; } = true;            // 頂部選單列
     public bool HideTaskbar { get; set; }
