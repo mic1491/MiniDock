@@ -29,26 +29,32 @@ static class Media
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    public const string Programs = "程式與捷徑";
     static readonly (string Name, string Types)[] Kinds =
     [
         ("圖片", Photos + " .svg .psd .ai"), ("影片", Videos + " .webm"), ("音樂", ".mp3 .m4a .wav .flac .aac .ogg"),
         ("文件", ".pdf .doc .docx .xls .xlsx .csv .ppt .pptx .odt .ods .odp .txt .md .rtf"), ("壓縮檔", ".zip .7z .rar .tar .gz .iso"),
-        ("程式與捷徑", ".exe .lnk .url .msi .bat .cmd .ps1 .appref-ms"), ("其他", ""), ("資料夾", ""),
+        (Programs, ".exe .lnk .url .msi .bat .cmd .ps1 .appref-ms"), ("其他", ""), ("資料夾", ""),
     ];
 
-    /// <summary>桌面上的項目依類型分組，同組內最近修改的在前。只讀取，不搬動任何檔案。</summary>
+    static int Kind(FileSystemInfo f) => f is DirectoryInfo ? Kinds.Length - 1 : Array.FindIndex(Kinds, k => Is(f.Name, k.Types)) is var i and >= 0 ? i : Kinds.Length - 2;
+    public static string KindOf(FileSystemInfo f) => Kinds[Kind(f)].Name;
+
+    /// <summary>桌面上的項目（包括「桌面整理」裡的）依類型分組，同組內最近修改的在前。只讀取，不搬動任何檔案。</summary>
     public static List<(string Id, string Name, string Group)> DesktopStacks()
     {
         var files = new List<FileSystemInfo>();
-        foreach (var place in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }) // 自己的與所有使用者共用的桌面
-            try { files.AddRange(Visible(Environment.GetFolderPath(place))); }
+        var places = new List<string> { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory) }; // 自己的與所有使用者共用的桌面
+        try { places.AddRange(Directory.GetDirectories(Tidy.Folder)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        foreach (var place in places)
+            try { files.AddRange(Visible(place)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        int Kind(FileSystemInfo f) => f is DirectoryInfo ? Kinds.Length - 1 : Array.FindIndex(Kinds, k => Is(f.Name, k.Types)) is var i and >= 0 ? i : Kinds.Length - 2;
         return [.. files.OrderBy(Kind).ThenByDescending(f => f.LastWriteTimeUtc).Take(300)
-            .Select(f => (f.FullName, f.Extension.ToLowerInvariant() is ".lnk" or ".url" ? Path.GetFileNameWithoutExtension(f.Name) : f.Name, Kinds[Kind(f)].Name))];
+            .Select(f => (f.FullName, f.Extension.ToLowerInvariant() is ".lnk" or ".url" ? Path.GetFileNameWithoutExtension(f.Name) : f.Name, KindOf(f)))];
     }
 
-    static IEnumerable<FileSystemInfo> Visible(string folder) =>
+    public static IEnumerable<FileSystemInfo> Visible(string folder) =>
         new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0);
 
     /// <summary>資料夾裡最近修改的項目；第一個是資料夾本身。</summary>
