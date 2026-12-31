@@ -256,8 +256,10 @@ class MenuBar : Window
     }
 
     /// <summary>Windows 的虛擬桌面。</summary>
-    static void DesktopMenu(ItemCollection items)
+    void DesktopMenu(ItemCollection items)
     {
+        dock.AddDesktop(items);
+        items.Add(new Separator());
         items.Add("顯示所有桌面與視窗", () => Shell.WinKey('\t'));
         items.Add("新增桌面", () => Shell.WinKey('D', true));
         items.Add(new Separator());

@@ -37,6 +37,7 @@ class DockWindow : Window
     readonly List<Item> items = [];
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     MenuBar? bar;
+    Boxes? boxes;
     Launcher? launcher;
     (string Id, long Time) closed;      // 剛關閉的啟動台或資料夾
     MediaPlayer? player;                // 同時只播一部影片
@@ -94,7 +95,7 @@ class DockWindow : Window
             Tick();
             timer.Start();
         };
-        Closed += (_, _) => { timer.Stop(); StopVideo(); launcher?.Close(); windows?.Close(); ghost?.Close(); space.Release(); bar?.Close(); };
+        Closed += (_, _) => { timer.Stop(); StopVideo(); launcher?.Close(); windows?.Close(); ghost?.Close(); space.Release(); bar?.Close(); boxes?.Close(); };
     }
 
     /// <summary>新版本加入的圖示，已經有的不重複加。</summary>
@@ -121,6 +122,9 @@ class DockWindow : Window
             UpdateWidgets();
             if (settings.HideTaskbar && !Shell.TrayPanelOpen) Shell.HideTaskbar();
         }
+        if (settings.BoxesOn && boxes == null) boxes = new(settings, new WindowInteropHelper(this).Handle, glass, dark, screen, dpi);
+        boxes?.KeepOnDesktop();
+        if (tick % 20 == 3) boxes?.Refresh(); // 每 2 秒
         if (tick % 80 == 2 && !hidden) foreach (var item in items) NextPhoto(item); // 每 8 秒
         UpdateHidden();
         UpdateWindowPreview();
@@ -161,6 +165,7 @@ class DockWindow : Window
         dark = Shell.DarkMode;
         glass = Look.Glass(wallpaper, screen.Size);
         bar?.ApplyLook(glass, dark, screen);
+        boxes?.ApplyLook(glass, dark, screen, dpi);
         foreach (var item in items) item.Tile = null; // DPI 可能改變，重新產生
         Wake();
     }
@@ -168,6 +173,7 @@ class DockWindow : Window
     void SyncWindows()
     {
         var windowList = Shell.Windows();
+        boxes?.KeepBelow(windowList.Select(w => w.Hwnd));
         var plate = Plate;
         plate.Scale(dpi, dpi);
         covered = !settings.ReserveSpace && windowList.Any(w => Shell.Bounds(w.Hwnd).IntersectsWith(plate));
@@ -721,9 +727,7 @@ class DockWindow : Window
             if (item.Id == Widgets.Desktop)
             {
                 entries.Add("開啟桌面資料夾", () => Shell.Launch(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
-                entries.Add("一鍵整理桌面⋯", () => Tidy.Start(settings.Pins!));
-                if (Tidy.CanUndo) entries.Add("復原上次整理", Tidy.StartUndo);
-                entries.Add("隱藏桌面圖示", Shell.ToggleDesktopIcons, !Shell.DesktopIcons);
+                AddDesktop(entries);
             }
             if (item.Id == Widgets.Weather) entries.Add("設定城市⋯", AskCity);
             if (Media.IsVideo(item.Id))
@@ -755,6 +759,29 @@ class DockWindow : Window
         menuOpen = true;
         Shell.SetForegroundWindow(new WindowInteropHelper(this).Handle); // 否則點選單外面時不會關閉
         menu.IsOpen = true;
+    }
+
+    /// <summary>「桌面疊放」圖示與頂部「桌面」選單共用。</summary>
+    public void AddDesktop(ItemCollection entries)
+    {
+        entries.Add("桌面格子", ToggleBoxes, settings.BoxesOn);
+        if (boxes != null) entries.Add("新增資料夾格子⋯", boxes.AddFolder);
+        entries.Add("一鍵整理桌面⋯", () => Tidy.Start(settings.Pins!));
+        if (Tidy.CanUndo) entries.Add("復原上次整理", Tidy.StartUndo);
+        bool icons = Shell.DesktopIcons;
+        entries.Add("隱藏桌面圖示", () =>
+        {
+            Shell.ToggleDesktopIcons();
+            if (settings.BoxesOn) { settings.BoxesHideIcons = icons; settings.Save(); }
+        }, !icons);
+    }
+
+    void ToggleBoxes()
+    {
+        settings.BoxesOn = !settings.BoxesOn;
+        if (settings.BoxesOn) settings.BoxesHideIcons = Shell.DesktopIcons; // 原本就隱藏的話，關閉格子時不要動它
+        settings.Save();
+        if (!settings.BoxesOn) { boxes?.Close(); boxes = null; }
     }
 
     /// <summary>Dock 右鍵選單與頂部系統選單共用。</summary>

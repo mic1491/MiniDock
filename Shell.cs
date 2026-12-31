@@ -229,6 +229,42 @@ static class Shell
     public static bool DesktopIcons => IsWindowVisible(FindWindowEx(DesktopView, 0, "SysListView32", null));
     public static void ToggleDesktopIcons() => PostMessage(DesktopView, 0x111, 0x7402, 0);
 
+    static bool IsDesktop(nint hwnd)
+    {
+        var name = new StringBuilder(64);
+        GetClassName(hwnd, name, 64);
+        return name.ToString() is "Progman" or "WorkerW";
+    }
+
+    /// <summary>桌面是否疊在這個視窗上面（按了 Win+D）。</summary>
+    public static bool CoveredByDesktop(nint hwnd)
+    {
+        for (nint h = hwnd; (h = GetWindow(h, 3)) != 0;) if (IsWindowVisible(h) && IsDesktop(h)) return true;
+        return false;
+    }
+
+    /// <summary>這個視窗下面是否還有程式視窗（最小化的不算）。</summary>
+    public static bool IsAboveAny(nint hwnd, HashSet<nint> apps)
+    {
+        for (nint h = hwnd; (h = GetWindow(h, 2)) != 0;) if (apps.Contains(h) && !IsIconic(h)) return true;
+        return false;
+    }
+
+    /// <summary>放到所有視窗的最底層；below 不為 0 時，改放在那個最上層視窗的下面。</summary>
+    public static void PutOnDesktop(nint hwnd, nint below = 0)
+    {
+        SetWindowLongPtr(hwnd, -8, 0); // WPF 會加上隱藏的擁有者視窗，而視窗不能排在擁有者下面
+        if (below == 0) SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x13);
+        SetWindowPos(hwnd, below == 0 ? 1 : below, 0, 0, 0, 0, 0x13);
+    }
+
+    /// <summary>由 Windows 搬移或複製：同名時會詢問，也能在檔案總管按 Ctrl+Z 復原。</summary>
+    public static void Transfer(string[] files, string folder, bool move) => Media.Background(() =>
+    {
+        var operation = new FILEOPERATION { Function = move ? 1 : 2, From = string.Join('\0', files) + "\0\0", To = folder + "\0\0", Flags = 0x40 };
+        SHFileOperation(ref operation);
+    });
+
     // ───── 資源回收筒 ─────
 
     /// <summary>移到資源回收筒（可復原）；無法復原的位置，例如網路磁碟，Windows 會先警告。</summary>

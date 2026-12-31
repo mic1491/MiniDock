@@ -43,16 +43,15 @@ record InputMethod(string Name, string Badge, InputMethod.Profile Data)
     // 所以同時看三個來源，哪一個有變動就跟著哪一個。
     static readonly Guid[] seen = new Guid[3];
     static Guid active, fresh;
+    static int calls;
     static List<InputMethod> known = [];
 
     public bool IsActive => Data.Id == active;
 
     static InputMethod? Active(int language)
     {
-        // 新的執行緒會從系統目前的輸入法開始；放到背景查，下一次再讀結果
-        var probe = new Thread(() => { if (Create() is { } own) { fresh = Read(own, language); Marshal.FinalReleaseComObject(own); } }, 1 << 17) { IsBackground = true };
-        probe.SetApartmentState(ApartmentState.STA);
-        probe.Start();
+        // 新的執行緒會從系統目前的輸入法開始；放到背景查，下一次再讀結果。比較耗資源，所以約每秒一次
+        if (calls++ % 3 == 0) Probe(language);
 
         using var key = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\CTF\Assemblies\0x{language:x8}\{keyboards:B}");
         Guid.TryParse(key?.GetValue("Profile") as string, out var saved);
@@ -73,6 +72,13 @@ record InputMethod(string Name, string Badge, InputMethod.Profile Data)
         static string Label(Guid id) => known.Find(m => m.Data.Id == id)?.Name ?? id.ToString();
 #endif
         return known.Find(m => m.Data.Id == active && m.Data.Language == language);
+    }
+
+    static void Probe(int language)
+    {
+        var probe = new Thread(() => { if (Create() is { } own) { fresh = Read(own, language); Marshal.FinalReleaseComObject(own); } }, 1 << 17) { IsBackground = true };
+        probe.SetApartmentState(ApartmentState.STA);
+        probe.Start();
     }
 
     static Guid Read(object? source, int language)
