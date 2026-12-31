@@ -24,13 +24,14 @@ class Item(string id, bool pinned)
     public double X, Size;              // 目前的中心位置與大小
     public double Shift;                // 重新排序時的滑動位移
     public double BounceTime = -1;      // 彈跳經過秒數，-1 = 靜止
+    public bool Alert;                  // 有新訊息：顯示紅點，切換到該程式後消失
     public bool Alive => Pinned || Windows.Count > 0;
 }
 
 /// <summary>整個 Dock：單一透明視窗，自行繪製；靜止時不耗 GPU。</summary>
 class DockWindow : Window
 {
-    const double BaseSize = 54, Zoom = 1.75, Reach = 2.6, Gap = 8, Pad = 9, Bottom = 8, Divider = 17, Bounce = 0.62, PreviewWidth = 360, PreviewHeight = 226;
+    const double Zoom = 1.75, Reach = 2.6, Gap = 8, Pad = 9, Bottom = 8, Divider = 17, Bounce = 0.62, PreviewWidth = 360, PreviewHeight = 226;
 
     readonly Settings settings;
     readonly List<Item> items = [];
@@ -54,11 +55,13 @@ class DockWindow : Window
     string lookKey = "";
     bool dark, animating, inside, hidden, covered, menuOpen;
     int tick;
-    double size = BaseSize, zoom, slide = 1, left, right, dividerX = -1;
+    double size, zoom, slide = 1, left, right, dividerX = -1;
     double dpi = 1;
+    (double Size, double Transparency) settled; // 滑桿放開後的值；拖曳途中不重做圖示，也不重排其他視窗
     Rect screen, placed;                // 主螢幕與本視窗的位置（DIP）
     Point mouse, press;
     Item? hover, pressed, dragged;
+    Ghost? ghost;                       // 拖出 Dock 時跟著游標的圖示
     TimeSpan lastFrame;
 
     public DockWindow(Settings settings)
@@ -73,20 +76,13 @@ class DockWindow : Window
         Topmost = AllowDrop = true;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
 
+        settled = (size = BaseSize, settings.Transparency);
         settings.Pins ??= Shell.DefaultPins();
-        if (!settings.AppsPinned)
-        {
-            settings.Pins.Insert(Math.Min(1, settings.Pins.Count), Shell.Launcher);
-            settings.AppsPinned = true;
-            settings.Save();
-        }
-        if (!settings.DesktopPinned)
-        {
-            settings.Pins.Remove(Widgets.Desktop);
-            settings.Pins.Insert(Math.Min(2, settings.Pins.Count), Widgets.Desktop);
-            settings.DesktopPinned = true;
-            settings.Save();
-        }
+        if (!settings.AppsPinned) AddPins(1, Shell.Launcher);
+        if (!settings.DesktopPinned) AddPins(2, Widgets.Desktop);
+        if (!settings.ClockPinned) AddPins(settings.Pins.IndexOf(Shell.RecycleBin) is var bin and >= 0 ? bin : settings.Pins.Count, Widgets.Calendar, Widgets.Clock);
+        settings.AppsPinned = settings.DesktopPinned = settings.ClockPinned = true;
+        settings.Save();
         foreach (var id in settings.Pins) items.Add(new(id, true));
         timer.Tick += (_, _) => Tick();
         SourceInitialized += (_, _) =>
@@ -94,12 +90,18 @@ class DockWindow : Window
             nint handle = new WindowInteropHelper(this).Handle;
             Shell.MakeOverlay(handle);
             space = new(handle, 3);
+            Shell.WatchFlash(handle, Flashed);
             Tick();
             timer.Start();
         };
-        Closed += (_, _) => { timer.Stop(); StopVideo(); launcher?.Close(); windows?.Close(); space.Release(); bar?.Close(); };
+        Closed += (_, _) => { timer.Stop(); StopVideo(); launcher?.Close(); windows?.Close(); ghost?.Close(); space.Release(); bar?.Close(); };
     }
 
+    /// <summary>新版本加入的圖示，已經有的不重複加。</summary>
+    void AddPins(int at, params string[] ids) =>
+        settings.Pins!.InsertRange(Math.Min(at, settings.Pins.Count), ids.Except(settings.Pins).ToList());
+
+    double BaseSize => Math.Clamp(settings.DockSize, 36, 88);
     double PlateHeight => size + Pad * 2 + 4;
     double PlateTop => Height - Bottom - PlateHeight;
     double IconBottom => Height - Bottom - Pad - 4;
@@ -130,12 +132,12 @@ class DockWindow : Window
         dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var (full, work) = Shell.PrimaryMonitor();
         double bottom = work.Bottom;
-        if (settings.ReserveSpace) bottom = space.Reserve(Math.Round((BaseSize + Pad * 2 + 4 + Bottom * 2) * dpi)).Bottom;
+        if (settings.ReserveSpace) bottom = space.Reserve(Math.Round((settled.Size + Pad * 2 + 4 + Bottom * 2) * dpi)).Bottom;
         else space.Release();
         full.Scale(1 / dpi, 1 / dpi);
         screen = full;
         bar?.Place(dpi);
-        double height = items.Any(i => PreviewPath(i) != null) ? 410 : 230; // 有照片或影片才預留大預覽的空間
+        double height = (items.Any(i => PreviewPath(i) != null) ? 410 : 230) + Math.Max(0, settled.Size - 54) * Zoom; // 有照片或影片才預留大預覽的空間
         var place = new Rect(full.Left, bottom / dpi - height, full.Width, height);
         if (place == placed) return;
         placed = place;
@@ -145,6 +147,13 @@ class DockWindow : Window
 
     void UpdateLook()
     {
+        if (settled != (BaseSize, settings.Transparency) && Mouse.LeftButton == MouseButtonState.Released)
+        {
+            settled = (BaseSize, settings.Transparency);
+            settings.Save();
+            foreach (var item in items) item.Tile = null;
+            Wake();
+        }
         var wallpaper = Shell.Wallpaper();
         var key = $"{wallpaper}|{(File.Exists(wallpaper) ? File.GetLastWriteTimeUtc(wallpaper) : default)}|{Shell.DarkMode}|{screen.Size}|{dpi}";
         if (key == lookKey) return;
@@ -169,6 +178,7 @@ class DockWindow : Window
             var windows = groups[item.Id].ToList();
             if (windows.Count > 0 != item.Windows.Count > 0) Wake();
             item.Windows = windows;
+            if (item.Alert && (windows.Count == 0 || windows.Contains(Shell.GetForegroundWindow()))) { item.Alert = false; Wake(); }
         }
         foreach (var group in groups)
             if (!items.Any(i => i.Id.Equals(group.Key, StringComparison.OrdinalIgnoreCase)))
@@ -176,6 +186,13 @@ class DockWindow : Window
                 items.Add(new(group.Key, false) { Windows = [.. group] });
                 Wake();
             }
+    }
+
+    void Flashed(nint hwnd)
+    {
+        if (items.Find(i => i.Windows.Contains(hwnd)) is not { Alert: false } item) return;
+        (item.Alert, item.BounceTime) = (true, 0);
+        Wake();
     }
 
     void UpdateWidgets()
@@ -247,7 +264,7 @@ class DockWindow : Window
             item.Tile ??= MakeTile(item.Photo ?? item.Id, item.Name);
             item.Fade = Ease(item.Fade, 1, 5);
             if (item.Fade == 1) item.OldTile = null;
-            item.Show = Ease(item.Show, item.Alive ? 1 : 0, 13);
+            item.Show = Ease(item.Show, item.Alive && !(item == dragged && DraggedOut) ? 1 : 0, 13); // 拖出去時，其他圖示先補上空位
             item.Shift = Ease(item.Shift, 0, 15);
             if (item.BounceTime < 0) continue;
             moving = true;
@@ -258,6 +275,7 @@ class DockWindow : Window
         }
         items.RemoveAll(i => !i.Alive && i.Show == 0 && i != dragged);
 
+        UpdateGhost();
         Arrange();
         hover = inside && dragged == null ? items.FirstOrDefault(i => Math.Abs(mouse.X - i.X) <= (i.Size + Gap) / 2) : null;
         UpdatePreview();
@@ -388,9 +406,11 @@ class DockWindow : Window
     {
         if (slide >= 1 || items.Count == 0) return;
         dc.PushTransform(new TranslateTransform(0, slide * (PlateHeight + Bottom + 12)));
+        dc.PushOpacity(1 - Math.Clamp(settings.Transparency, 0, 1));
         DrawPlate(dc);
+        dc.Pop();
         foreach (var item in items) if (item != dragged) DrawItem(dc, item, item.X + item.Shift, IconBottom, 1);
-        if (dragged != null) DrawItem(dc, dragged, mouse.X, Math.Min(Height, mouse.Y + size / 2), DraggedOut ? 0.55 : 1);
+        if (dragged != null) { if (ghost == null) DrawItem(dc, dragged, mouse.X, Math.Min(Height, mouse.Y + size / 2), 1); }
         else if (!menuOpen && windows == null && hover is { BounceTime: < 0 } && zoom > 0.6) DrawLabel(dc, hover);
         dc.Pop();
     }
@@ -438,6 +458,7 @@ class DockWindow : Window
             dc.DrawVideo(video, new Rect(x - w / 2, bottom - s / 2 - h / 2, w, h));
             dc.Pop();
         }
+        if (item.Alert) dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(255, 59, 48)), new Pen(Brushes.White, s * 0.03), new(x + s * 0.42, bottom - s * 0.92), s * 0.13, s * 0.13);
         if (item == pressed && dragged == null || item == dropTarget) dc.DrawGeometry(Ink(0, 0.3), null, Look.Squircle(new Rect(x - s / 2, bottom - s, s, s)));
         dc.Pop();
     }
@@ -508,7 +529,14 @@ class DockWindow : Window
         if (item == null) return;
         if (wasDragged)
         {
-            if (DraggedOut) SetPinned(item, false); // 拖出 Dock = 取消釘選
+            if (DraggedOut && item.Pinned) // 拖出 Dock = 取消釘選
+            {
+                UpdateGhost();
+                ghost!.Poof();
+                ghost = null;
+                item.Show = 0;
+                SetPinned(item, false);
+            }
             else item.Shift = mouse.X - item.X;
             SavePins();
         }
@@ -518,7 +546,14 @@ class DockWindow : Window
 
     protected override void OnMouseLeave(MouseEventArgs e) => Wake();
 
-    protected override void OnLostMouseCapture(MouseEventArgs e) { pressed = dragged = null; Wake(); }
+    protected override void OnLostMouseCapture(MouseEventArgs e) { pressed = dragged = null; UpdateGhost(); Wake(); }
+
+    void UpdateGhost()
+    {
+        if (dragged == null || !DraggedOut) { ghost?.Close(); ghost = null; return; }
+        ghost ??= new(dragged.Tile, size, dragged.Pinned, dark, dpi);
+        ghost.MoveTo(Left + mouse.X, Top + mouse.Y);
+    }
 
     void Click(Item item)
     {
@@ -723,6 +758,8 @@ class DockWindow : Window
     /// <summary>Dock 右鍵選單與頂部系統選單共用。</summary>
     public void AddSettings(ItemCollection entries)
     {
+        entries.AddSlider("大小", 36, 88, BaseSize, value => { settings.DockSize = value; Wake(); });
+        entries.AddSlider("透明度", 0, 1, settings.Transparency, value => { settings.Transparency = value; Wake(); });
         entries.Add("視窗不擋住 Dock", () => { settings.ReserveSpace = !settings.ReserveSpace; settings.Save(); }, settings.ReserveSpace);
         entries.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);
         entries.Add("隱藏 Windows 工作列", ToggleTaskbar, settings.HideTaskbar);
