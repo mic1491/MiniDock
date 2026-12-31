@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace MiniDock;
 
@@ -34,13 +36,50 @@ record InputMethod(string Name, string Badge, InputMethod.Profile Data)
         int language = Shell.KeyboardLanguage(hwnd);
         bool? native = (language & 0x3FF) is 0x04 or 0x11 or 0x12 ? Shell.ImeNative(hwnd) : null;
         if (native == false) return ("英", native);
-        try
+        return (Active(language)?.Badge ?? Code(language), native);
+    }
+
+    // Windows 只告訴每個執行緒它自己的輸入法，沒有公開方法能問別的程式，而注音和速成的語言代碼又相同。
+    // 所以同時看三個來源，哪一個有變動就跟著哪一個。
+    static readonly Guid[] seen = new Guid[3];
+    static Guid active, fresh;
+    static List<InputMethod> known = [];
+
+    public bool IsActive => Data.Id == active;
+
+    static InputMethod? Active(int language)
+    {
+        // 新的執行緒會從系統目前的輸入法開始；放到背景查，下一次再讀結果
+        var probe = new Thread(() => { if (Create() is { } own) { fresh = Read(own, language); Marshal.FinalReleaseComObject(own); } }, 1 << 17) { IsBackground = true };
+        probe.SetApartmentState(ApartmentState.STA);
+        probe.Start();
+
+        using var key = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\CTF\Assemblies\0x{language:x8}\{keyboards:B}");
+        Guid.TryParse(key?.GetValue("Profile") as string, out var saved);
+
+        Guid[] now = [Read(Manager, language), fresh, saved];
+        bool changed = false;
+        for (int n = 0; n < now.Length; n++)
         {
-            if (Manager is IProfileManager manager && manager.GetActiveProfile(ref keyboards, out var p) == 0 && p.Language == language)
-                return (From(p).Badge, native);
+            if (now[n] == default || now[n] == seen[n]) continue;
+            if (seen[n] != default || active == default) active = now[n];
+            seen[n] = now[n];
+            changed = true;
         }
-        catch (Exception e) when (e is COMException or InvalidCastException) { }
-        return (Code(language), native);
+        if (changed) known = Enabled();
+#if IMELOG
+        if (changed) File.AppendAllText(Path.Combine(Settings.Folder, "ime.log"),
+            $"{DateTime.Now:HH:mm:ss.f} {language:x4} own={Label(now[0])} fresh={Label(now[1])} registry={Label(now[2])} -> {Label(active)}\n");
+        static string Label(Guid id) => known.Find(m => m.Data.Id == id)?.Name ?? id.ToString();
+#endif
+        return known.Find(m => m.Data.Id == active && m.Data.Language == language);
+    }
+
+    static Guid Read(object? source, int language)
+    {
+        var category = keyboards;
+        try { return source is IProfileManager manager && manager.GetActiveProfile(ref category, out var p) == 0 && p.Language == language ? p.Id : default; }
+        catch (Exception e) when (e is COMException or InvalidCastException) { return default; }
     }
 
     public void Activate()
@@ -53,8 +92,8 @@ record InputMethod(string Name, string Badge, InputMethod.Profile Data)
     {
         if (p.Type == 2 || ((IProfiles)Manager!).GetLanguageProfileDescription(ref p.Class, p.Language, ref p.Id, out var name) != 0)
             return new(CultureInfo.GetCultureInfo(p.Language).DisplayName, Code(p.Language), p);
-        string[] known = ["注音注", "Bopomofo注", "速成速", "Quick速", "倉頡倉", "ChangJie倉", "拼音拼", "Pinyin拼", "嘸蝦米嘸", "Boshiamy嘸", "行列行", "大易易", "五筆五"];
-        var match = known.FirstOrDefault(k => name.Contains(k[..^1], StringComparison.OrdinalIgnoreCase));
+        string[] marks = ["注音注", "Bopomofo注", "速成速", "Quick速", "倉頡倉", "ChangJie倉", "拼音拼", "Pinyin拼", "嘸蝦米嘸", "Boshiamy嘸", "行列行", "大易易", "五筆五"];
+        var match = marks.FirstOrDefault(k => name.Contains(k[..^1], StringComparison.OrdinalIgnoreCase));
         return new(name, match?[^1..] ?? name.Replace("微軟", "").Trim()[..1], p);
     }
 

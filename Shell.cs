@@ -308,7 +308,7 @@ static class Shell
 
     // ───── 程式 ─────
 
-    public static bool Launch(string id, string arguments = "")
+    public static bool Launch(string id, string arguments = "", string verb = "")
     {
         try
         {
@@ -316,12 +316,25 @@ static class Shell
             {
                 UseShellExecute = true,
                 Arguments = arguments,
+                Verb = verb,
                 WorkingDirectory = (File.Exists(id) ? Path.GetDirectoryName(id) : null) ?? "",
             })?.Dispose();
             return true;
         }
         catch { return false; } // 程式已移除，或使用者取消 UAC
     }
+
+    const string TimeKey = @"SYSTEM\CurrentControlSet\Control\TimeZoneInformation";
+
+    /// <summary>主機板時鐘是否存世界標準時間。macOS 與 Linux 都這樣存，Windows 預設存當地時間，所以雙系統切換後會差幾個小時。</summary>
+    public static bool ClockIsUtc
+    {
+        get { using var key = Registry.LocalMachine.OpenSubKey(TimeKey); return key?.GetValue("RealTimeIsUniversal") is 1 or 1L; }
+    }
+
+    /// <summary>改設定後立即對時。會跳出 Windows 的系統管理員確認。</summary>
+    public static void SetClockUtc(bool on) => Launch("cmd.exe",
+        $@"/c reg {(on ? "add" : "delete")} HKLM\{TimeKey} /v RealTimeIsUniversal {(on ? "/t REG_DWORD /d 1 " : "")}/f & net start w32time & w32tm /resync /force", "runas");
 
     /// <summary>第一次執行：沿用工作列的釘選，再加上資源回收筒。</summary>
     public static List<string> DefaultPins()

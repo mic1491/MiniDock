@@ -171,6 +171,8 @@ class MenuBar : Window
         items.Add("關於這台電腦", () => Shell.Launch("ms-settings:about"));
         items.Add("系統設定", () => Shell.Launch("ms-settings:"));
         items.Add("工作管理員", () => Shell.Launch("taskmgr.exe"));
+        bool utc = Shell.ClockIsUtc;
+        items.Add("與 macOS 雙系統時間一致", () => Shell.SetClockUtc(!utc), utc);
         items.Add(new Separator());
         dock.AddSettings(items);
         items.Add(new Separator());
@@ -283,7 +285,7 @@ class MenuBar : Window
 
         var methods = InputMethod.Enabled();
         foreach (var method in methods)
-            Later(Row(Badge(method.Badge), method.Name, method.Data.Flags % 2 == 1), method.Activate);
+            Later(Row(Badge(method.Badge), method.Name, method.IsActive), method.Activate);
         if (methods.Count == 0) Later("下一個輸入法", () => Shell.WinKey(' '));
         if (native != null)
         {
