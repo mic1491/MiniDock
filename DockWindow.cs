@@ -721,6 +721,8 @@ class DockWindow : Window
             if (item.Id == Widgets.Desktop)
             {
                 entries.Add("開啟桌面資料夾", () => Shell.Launch(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
+                entries.Add("一鍵整理桌面⋯", () => Tidy.Start(settings.Pins!));
+                if (Tidy.CanUndo) entries.Add("復原上次整理", Tidy.StartUndo);
                 entries.Add("隱藏桌面圖示", Shell.ToggleDesktopIcons, !Shell.DesktopIcons);
             }
             if (item.Id == Widgets.Weather) entries.Add("設定城市⋯", AskCity);
