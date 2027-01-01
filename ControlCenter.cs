@@ -12,7 +12,7 @@ namespace MiniDock;
 /// <summary>控制中心的內容：網路、藍牙、深色模式、音量、亮度、正在播放。每次打開時建立，關閉後釋放。</summary>
 class ControlCenter : StackPanel
 {
-    const string WifiIcon = "M2,7 A8.5,8.5 0 0 1 14,7 M4.5,9.7 A5,5 0 0 1 11.5,9.7 M8,12.6 H8.01", WiredIcon = "M4.5,4.5 L1,8 L4.5,11.5 M11.5,4.5 L15,8 L11.5,11.5 M5.6,8 H5.61 M8,8 H8.01 M10.4,8 H10.41",
+    public const string WifiIcon = "M2,7 A8.5,8.5 0 0 1 14,7 M4.5,9.7 A5,5 0 0 1 11.5,9.7 M8,12.6 H8.01", WiredIcon = "M4.5,4.5 L1,8 L4.5,11.5 M11.5,4.5 L15,8 L11.5,11.5 M5.6,8 H5.61 M8,8 H8.01 M10.4,8 H10.41",
         BluetoothIcon = "M4.5,5 L11.5,11 L8,14 V2 L11.5,5 L4.5,11", MoonIcon = "M13,9.5 A5.5,5.5 0 1 1 6.5,3 A4.5,4.5 0 0 0 13,9.5 Z", CropIcon = "M4,1.5 V12 H14.5 M1.5,4 H12 V14.5", ScreenIcon = "M2,3 H14 V11 H2 Z M5.5,14 H10.5",
         SpeakerIcon = "M1.5,6 H4 L7.5,3 V13 L4,10 H1.5 Z M10.5,6 A3,3 0 0 1 10.5,10", SunIcon = "M8,5 A3,3 0 1 1 7.99,5 M8,1.5 V2.5 M8,13.5 V14.5 M1.5,8 H2.5 M13.5,8 H14.5 M3.4,3.4 L4.1,4.1 M11.9,11.9 L12.6,12.6 M12.6,3.4 L11.9,4.1 M4.1,11.9 L3.4,12.6",
         PlayIcon = "M5,3 L13,8 L5,13 Z", PauseIcon = "M5.5,3.5 V12.5 M10.5,3.5 V12.5", NextIcon = "M3.5,4 L9.5,8 L3.5,12 Z M12.5,4 V12", PreviousIcon = "M12.5,4 L6.5,8 L12.5,12 Z M3.5,4 V12";
@@ -119,7 +119,7 @@ class ControlCenter : StackPanel
 
     // ───── 元件 ─────
 
-    static Path Icon(string data, Brush brush, double size = 16) => new()
+    public static Path Icon(string data, Brush brush, double size = 16) => new()
     {
         Data = Geometry.Parse(data), Stroke = brush, StrokeThickness = 1.5, Width = 16, Height = 16, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
         LayoutTransform = new ScaleTransform(size / 16, size / 16), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,

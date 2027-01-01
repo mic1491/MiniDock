@@ -41,6 +41,7 @@ class DockWindow : Window
     Launcher? launcher;
     (string Id, long Time) closed;      // 剛關閉的啟動台或資料夾
     MediaPlayer? player;                // 同時只播一部影片
+    VideoWindow? floating;
     Item? playing;
     Item? previewItem;                  // 大預覽：只保留滑鼠所在的那一張
     string? previewPath;
@@ -96,7 +97,7 @@ class DockWindow : Window
             Tick();
             timer.Start();
         };
-        Closed += (_, _) => { timer.Stop(); StopVideo(); launcher?.Close(); windows?.Close(); ghost?.Close(); space.Release(); bar?.Close(); boxes?.Close(); };
+        Closed += (_, _) => { timer.Stop(); StopVideo(); floating?.Close(); launcher?.Close(); windows?.Close(); ghost?.Close(); space.Release(); bar?.Close(); boxes?.Close(); };
     }
 
     /// <summary>新版本加入的圖示，已經有的不重複加。</summary>
@@ -395,6 +396,20 @@ class DockWindow : Window
         player.MediaFailed += (_, _) => { StopVideo(); Shell.Launch(item.Id); };                 // 不支援的格式改用預設播放器
         player.Open(new Uri(item.Id));
         player.Play();
+    }
+
+    /// <summary>從 Dock 上目前的進度接著播。</summary>
+    void FloatVideo(Item item)
+    {
+        var start = playing == item && player != null ? player.Position : TimeSpan.Zero;
+        StopVideo();
+        floating?.Close();
+        var area = Shell.PrimaryMonitor().Work;
+        area.Scale(1 / dpi, 1 / dpi);
+        area.Height = Math.Max(0, Math.Min(area.Bottom, Top + PlateTop) - area.Top); // 不蓋住 Dock
+        floating = new(item.Id, start, area, () => Shell.Launch(item.Id));
+        floating.Closed += (sender, _) => { if (floating == sender) floating = null; };
+        floating.Show();
     }
 
     void StopVideo()
@@ -728,6 +743,7 @@ class DockWindow : Window
             if (Media.IsVideo(item.Id))
             {
                 entries.Add(playing == item ? "停止播放" : "在 Dock 上播放", () => ToggleVideo(item));
+                entries.Add("浮動播放", () => FloatVideo(item));
                 if (playing == item && player is { } video) entries.Add("播放聲音", () => video.IsMuted = !video.IsMuted, !video.IsMuted);
             }
             bool slideshow = settings.Slideshows.Contains(item.Id);
