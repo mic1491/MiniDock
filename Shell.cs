@@ -179,33 +179,63 @@ static class Shell
 
     static nint TrayPanel => FindWindow("TopLevelWindowForOverflowXamlIsland", null) is var h and not 0 ? h : FindWindow("NotifyIconOverflowWindow", null); // Win11／Win10
 
-    static bool opening;
+    static bool opening, watching;
+    static long closing;     // 開始關閉面板的時間，0 表示沒有在關閉
+    static nint beforeTray; // 打開面板前正在使用的視窗
     public static bool TrayPanelOpen => opening || IsWindowVisible(TrayPanel);
 
-    /// <summary>叫出 Windows 自己的「隱藏的圖示」面板，再移到指定的右上角（像素）。</summary>
-    public static async void OpenTrayPanel(int right, int top)
+    /// <summary>叫出 Windows 自己的「隱藏的圖示」面板並移到指定的右上角（像素）；已經打開就關閉。</summary>
+    public static async void ToggleTrayPanel(int right, int top)
     {
-        opening = true; // 面板出現前，不要把工作列藏回去
+        if (opening || closing != 0) return;
         nint bar = FindWindow("Shell_TrayWnd", null);
-        if (!IsWindowVisible(bar)) { Fade(bar, true); ShowWindowAsync(bar, 8); } // 工作列被隱藏時收不到按鍵；以全透明的狀態叫出，面板關閉後再藏起來
-        await Task.Delay(120);
-        WinKey('B'); // 展開自動隱藏的工作列，焦點移到「顯示隱藏的圖示」
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        bool win11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        if (IsWindowVisible(TrayPanel))
         {
-            // 工作列展開後按鈕才會出現，所以會重試；這時按 Enter 可能誤開「開始」；沒有隱藏的圖示時就什麼都不做
-            for (int i = 0; i < 15 && !await Task.Run(() => PressTrayButton(bar)); i++) await Task.Delay(100);
+            if (!watching) { await Task.Run(() => PressTrayButton(bar)); return; } // 從 Windows 工作列打開的
+            closing = Environment.TickCount64;
+            Fade(TrayPanel, true); // 馬上看不見；焦點還給原本的程式，Windows 就會關閉面板
+            SetForegroundWindow(beforeTray);
+            return;
         }
-        else
+        if (GetForegroundWindow() is var active && active != bar) beforeTray = active;
+        else SetForegroundWindow(beforeTray); // 焦點已經在工作列上時，Win+B 不會展開它
+        opening = watching = true; // 面板出現前，不要把工作列藏回去
+        try
         {
-            await Task.Delay(120);
-            keybd_event(0x0D, 0, 0, 0);
-            keybd_event(0x0D, 0, 2, 0);
+            if (!IsWindowVisible(bar)) { Fade(bar, true); ShowWindowAsync(bar, 8); } // 工作列被隱藏時收不到按鍵；以全透明的狀態叫出，面板關閉後再藏起來
+            for (int i = 0; i < 20 && !IsWindowVisible(bar); i++) await Task.Delay(10);
+            Fade(TrayPanel, true); // Windows 會先把它放在工作列旁邊，移到定位後才讓人看到
+            WinKey('B');           // 展開自動隱藏的工作列，焦點移到「顯示隱藏的圖示」
+            if (!win11)
+            {
+                await Task.Delay(120);
+                keybd_event(0x0D, 0, 0, 0);
+                keybd_event(0x0D, 0, 2, 0);
+            }
+            // 按鈕要等工作列展開才會出現，剛展開時按了也可能沒反應，所以沒打開就再按；沒有隱藏的圖示時什麼都不會發生
+            for (long start = Environment.TickCount64; !IsWindowVisible(TrayPanel) && Environment.TickCount64 - start < 1500;)
+            {
+                bool pressed = win11 && await Task.Run(() => PressTrayButton(bar));
+                for (int i = 0; i < (pressed ? 12 : 1) && !IsWindowVisible(TrayPanel); i++) await Task.Delay(15);
+            }
+            while (IsWindowVisible(TrayPanel)) // 打開期間 Windows 可能又把它移回下方
+            {
+                nint panel = TrayPanel;
+                GetWindowRect(panel, out var r);
+                int left = right - (r.R - r.L);
+                if (r.L != left || r.T != top) SetWindowPos(panel, -1, left, top, 0, 0, 0x11); // 只移動，不改大小與焦點
+                else if (opening) { Fade(panel, false); opening = false; }
+                await Task.Delay(15);
+                if (closing != 0 && Environment.TickCount64 - closing > 600) { closing = Environment.TickCount64; await Task.Run(() => PressTrayButton(bar)); }
+            }
         }
-        for (int i = 0; i < 20 && !IsWindowVisible(TrayPanel); i++) await Task.Delay(50);
-        opening = false;
-        if (!TrayPanelOpen) return;
-        GetWindowRect(TrayPanel, out var r);
-        SetWindowPos(TrayPanel, -1, right - (r.R - r.L), top, 0, 0, 0x11); // 只移動，不改大小與焦點
+        finally
+        {
+            if (GetForegroundWindow() == bar) SetForegroundWindow(beforeTray); // 焦點留在工作列上的話，下方會冒出按鈕的提示文字
+            Fade(TrayPanel, false);
+            (opening, watching, closing) = (false, false, 0);
+        }
     }
 
     /// <summary>直接按 Win11 工作列上「顯示隱藏的圖示」。</summary>
@@ -356,6 +386,7 @@ static class Shell
     /// <summary>全透明，或還原成不透明。</summary>
     static void Fade(nint bar, bool hide)
     {
+        if (bar == 0) return;
         nint style = GetWindowLongPtr(bar, -20);
         if (hide && (style & 0x80000) == 0) SetWindowLongPtr(bar, -20, style | 0x80000); // WS_EX_LAYERED
         SetLayeredWindowAttributes(bar, 0, (byte)(hide ? 0 : 255), 2);
