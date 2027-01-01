@@ -56,7 +56,7 @@ class MenuBar : Window
 
         var right = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Padding = new(0, 0, 6, 0), HorizontalAlignment = HorizontalAlignment.Right };
         MenuItem tray, search;
-        right.Items.Add(tray = Button(Glyph("M10,4.5 L6.5,8 L10,11.5"), () => Shell.OpenTrayPanel((int)((Left + Width - 8) * dpi), (int)((Top + Height + 6) * dpi))));
+        right.Items.Add(tray = Button(Glyph("M10,4.5 L6.5,8 L10,11.5"), () => Shell.ToggleTrayPanel((int)((Left + Width - 8) * dpi), (int)((Top + Height + 6) * dpi))));
         right.Items.Add(monitor = Header("", MonitorMenu));
         right.Items.Add(weather = Header("", WeatherMenu));
         right.Items.Add(input = Header("", InputMenu));
