@@ -44,6 +44,15 @@ jobs:
             Stop-Process $p
             Start-Sleep 2
           }
+      - name: 操作主要功能
+        shell: pwsh
+        run: ./tests/smoke.ps1 -Exe out\small\MiniDock.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 測試截圖
+          path: shots
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: MiniDock
