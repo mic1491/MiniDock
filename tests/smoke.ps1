@@ -25,6 +25,7 @@ public static class U {
   public static bool Shown(string type) { var h = FindWindow(type, null); int k, f; byte a; return h != IntPtr.Zero && IsWindowVisible(h) && !(GetLayeredWindowAttributes(h, out k, out a, out f) && a == 0); }
   public static int[] Bounds(IntPtr h) { var r = new int[4]; GetWindowRect(h, r); return r; }
   public static void Click(int x, int y, bool right) { SetCursorPos(x - 3, y); Thread.Sleep(60); SetCursorPos(x, y); Thread.Sleep(right ? 600 : 120); mouse_event(right ? 8 : 2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(40); mouse_event(right ? 16 : 4, 0, 0, 0, IntPtr.Zero); }
+  public static void Combo(byte a, byte k) { keybd_event(a, 0, 0, IntPtr.Zero); Key(k); keybd_event(a, 0, 2, IntPtr.Zero); }
   public static void Key(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); keybd_event(k, 0, 2, IntPtr.Zero); }
 }
 '@
@@ -59,7 +60,7 @@ function Panel($name, $open) {
 
 mkdir $dock -Force | Out-Null
 'test' | Set-Content "$env:USERPROFILE\Desktop\smoke.txt"
-@{ Pins = @('minidock:apps'); AppsPinned = $true; DesktopPinned = $true; ClockPinned = $true; SystemPinned = $true; AutoUpdate = $false; HideTaskbar = $true; BoxesOn = $true } | ConvertTo-Json | Set-Content "$dock\settings.json"
+@{ Pins = @('minidock:apps', 'C:\不存在\舊程式.exe'); AppsPinned = $true; DesktopPinned = $true; ClockPinned = $true; SystemPinned = $true; AutoUpdate = $false; HideTaskbar = $true; BoxesOn = $true } | ConvertTo-Json | Set-Content "$dock\settings.json"
 $p = Start-Process $Exe -PassThru
 $null = $p.Handle # 之後才讀得到結束代碼
 Check '啟動' (Until { $w = [U]::Windows($p.Id); ($w -contains 'MiniDock') -and ($w -contains 'MiniDock Menu Bar') -and ($w -contains 'MiniDock Box') } 20) ([U]::Windows($p.Id) -join ', ')
@@ -76,9 +77,11 @@ Check '閒置 CPU' ($cpu -le 20) "$cpu% 單核心"
 
 $script:shoot = $true
 foreach ($name in '視窗', '前往', '桌面', '系統監測', '天氣', '輸入法', '音量', '藍牙', '網路', '控制中心') { $problem = Panel $name { Press $name }; Check "選單：$name" (!$problem) $problem }
-$icon = [int]($screen.Width / 2 - 31), [int]($screen.Height - 46) # 測試機開著一個終端機，所以 Dock 上有兩個圖示，第一個是「應用程式」
+$icon = [int]($screen.Width / 2 - 70), [int]($screen.Height - 46) # Dock 上有三個圖示：「應用程式」、失效的釘選、測試機開著的終端機
 $launcher = { [U]::Click($icon[0], $icon[1], $false); $true }
 $problem = Panel '啟動台' $launcher; Check '啟動台' (!$problem) $problem
+$problem = Panel '快速鍵與方向鍵' { [U]::Combo(18, 32); Start-Sleep 2; 39, 39, 40 | ForEach-Object { [U]::Key($_); Start-Sleep -m 80 }; (Count) -gt $before }; Check '快速鍵叫出啟動台' (!$problem) $problem
+$problem = Panel '失效的釘選' { [U]::Click($icon[0] + 62, $icon[1], $false); $null = Until { Find '重新指定位置⋯' }; !!(Find '重新指定位置⋯') }; Check '失效的釘選可以重新指定' (!$problem) $problem
 $null = Press '隱藏的圖示'; Check '隱藏的圖示：打開' (Until { [U]::Shown('TopLevelWindowForOverflowXamlIsland') }); Start-Sleep -m 600; Shot '隱藏的圖示'
 $null = Press '隱藏的圖示'; Check '隱藏的圖示：關上' (Until { ![U]::Shown('TopLevelWindowForOverflowXamlIsland') })
 Check '工作列仍然隱藏' (![U]::Shown('Shell_TrayWnd'))
@@ -97,6 +100,9 @@ $p.Refresh(); "[數字] 使用後：工作集 $([int]($p.WorkingSet64 / 1MB)) MB
 
 # 從右鍵選單結束：程式正常關閉，工作列要回來
 [U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '右鍵選單'
+Check '按下減少動態效果' (Press '減少動態效果'); Start-Sleep -m 500
+Check '設定有存檔' ((Get-Content "$dock\settings.json" -Raw | ConvertFrom-Json).ReduceMotion)
+[U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '減少動態效果'
 Check '按下結束' (Press '結束 MiniDock')
 Check '正常結束' ($p.WaitForExit(10000) -and $p.ExitCode -eq 0) "結束代碼 $($p.ExitCode)"
 Check '還原工作列' (Until { [U]::Shown('Shell_TrayWnd') })

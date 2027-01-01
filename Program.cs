@@ -19,6 +19,10 @@ class Settings
     public double DockSize { get; set; } = 54;           // 圖示大小，36～88
     public double Transparency { get; set; }             // 底板透明度，0 = 毛玻璃，1 = 只剩圖示
     public bool ReserveSpace { get; set; } = true;       // 保留 Dock 的空間；關閉則被視窗蓋到時自動隱藏
+    public string LauncherKey { get; set; } = "Alt+Space"; // 叫出啟動台的快速鍵，空字串 = 停用
+    public bool PickWindow { get; set; }                 // 點有多個視窗的圖示時，先列出視窗
+    public bool ReduceMotion { get; set; }               // 不放大、不彈跳、沒有動畫
+    public string WinOptSuite { get; set; } = "";        // WinOptSuite.exe 的位置
     public bool MenuBar { get; set; } = true;            // 頂部選單列
     public List<string> HiddenItems { get; set; } = [];  // 選單列右側隱藏的項目
     public bool BoxesOn { get; set; }                    // 桌面格子

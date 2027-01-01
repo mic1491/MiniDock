@@ -20,6 +20,7 @@ class Launcher : Window
     readonly ObservableCollection<AppEntry> apps = [];
     volatile bool closed;
     Point press;
+    Border? cell; // 方向鍵選取的項目
 
     public readonly string Id;
 
@@ -95,13 +96,19 @@ class Launcher : Window
         }
         search.TextChanged += (_, _) =>
         {
+            Select(null);
             ((UIElement)root.FindName("Hint")).Visibility = search.Text == "" ? Visibility.Visible : Visibility.Hidden;
             view.Refresh();
         };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) Close();
-            else if (e.Key == Key.Enter && view.Cast<AppEntry>().FirstOrDefault() is { } first) Open(first);
+            else if (e.Key == Key.Enter && (cell?.DataContext as AppEntry ?? view.Cast<AppEntry>().FirstOrDefault()) is { } entry) Open(entry);
+            else if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down && Cells(list).ToList() is { Count: > 0 } cells)
+            {
+                e.Handled = true;
+                Select(Next(cells, e.Key));
+            }
         };
         list.PreviewMouseLeftButtonDown += (_, e) => press = e.GetPosition(this);
         list.MouseLeftButtonUp += (_, e) => { if (EntryAt(e) is { } entry) Open(entry); };
@@ -131,6 +138,39 @@ class Launcher : Window
             var entry = new AppEntry(id, name, group, Look.TileFor(id, name, size));
             Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { if (!closed) apps.Add(entry); });
         }
+    }
+
+    // ───── 方向鍵 ─────
+
+    void Select(Border? next)
+    {
+        cell?.ClearValue(Border.BackgroundProperty);
+        cell = next;
+        if (cell == null) return;
+        cell.Background = new SolidColorBrush(Color.FromArgb(150, 10, 132, 255));
+        cell.BringIntoView();
+    }
+
+    static IEnumerable<Border> Cells(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is Border { Name: "Cell" } found) yield return found;
+            else foreach (var inner in Cells(child)) yield return inner;
+        }
+    }
+
+    /// <summary>上下移動時，跳到相鄰那一排水平位置最接近的項目；分組顯示時也適用。</summary>
+    Border Next(List<Border> cells, Key key)
+    {
+        int at = cell == null ? -1 : cells.IndexOf(cell);
+        if (at < 0) return cells[0];
+        if (key is Key.Left or Key.Right) return cells[Math.Clamp(at + (key == Key.Left ? -1 : 1), 0, cells.Count - 1)];
+        int sign = key == Key.Up ? -1 : 1;
+        var from = cell!.TranslatePoint(default, this);
+        return cells.Select(c => (Cell: c, At: c.TranslatePoint(default, this) - from)).Where(c => c.At.Y * sign > 1)
+            .OrderBy(c => c.At.Y * sign).ThenBy(c => Math.Abs(c.At.X)).FirstOrDefault().Cell ?? cell;
     }
 
     static AppEntry? EntryAt(MouseEventArgs e) => (e.OriginalSource as FrameworkElement)?.DataContext as AppEntry;
