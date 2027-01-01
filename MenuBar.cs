@@ -70,6 +70,7 @@ class MenuBar : Window
         right.Items.Add(Button(clock, Shell.OpenCalendar));
 
         optional = [("隱藏的圖示", tray), ("系統監測", monitor), ("天氣", weather), ("輸入法", input), ("音量", volume), ("藍牙", bluetooth), ("電池", battery), ("網路", network), ("搜尋", search), ("控制中心", control)];
+        foreach (var (name, item) in optional) System.Windows.Automation.AutomationProperties.SetName(item, name); // 螢幕報讀與自動測試用
         ShowItems();
         MouseRightButtonUp += (_, e) => { e.Handled = true; ChooseItems(); };
 
