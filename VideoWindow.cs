@@ -127,8 +127,9 @@ class VideoWindow : Window
     /// <summary>透明的拖動區。用游標在螢幕上的位置計算，視窗跟著動也不會抖。</summary>
     Thumb Handle(Cursor cursor, Action<Rect, Vector> drag)
     {
-        var thumb = new Thumb { Cursor = cursor, Template = new ControlTemplate(typeof(Thumb)) { VisualTree = new FrameworkElementFactory(typeof(Border)) } };
-        thumb.Template.VisualTree.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var clear = new FrameworkElementFactory(typeof(Border));
+        clear.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var thumb = new Thumb { Cursor = cursor, Template = new ControlTemplate(typeof(Thumb)) { VisualTree = clear } };
         thumb.DragStarted += (_, _) => (grabbed, before, dragged) = (Shell.Cursor(), new(Left, Top, Width, Height), false);
         thumb.DragDelta += (_, _) =>
         {
