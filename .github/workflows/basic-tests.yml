@@ -1,0 +1,20 @@
+name: 基本測試
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  basic-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: 執行基本測試
+        run: dotnet run --project .github/tests/MiniDock.BasicTests.csproj --configuration Release
