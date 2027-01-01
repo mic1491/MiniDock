@@ -56,4 +56,10 @@ Windows 10／11 的 macOS 風格 Dock 與頂部選單列。C# + WPF，無第三�
 - `Shell.cs`：Windows API
 - `Program.cs`：進入點與設定
 
+## 發佈新版
+
+1. 更新 `MiniDock.csproj` 的版本號與 `RELEASE_NOTES.md`，合併到 main
+2. GitHub → Actions → 「發佈」→ Run workflow
+
+
 開發者：Matt @ IT 診療室
