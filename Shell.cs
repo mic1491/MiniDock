@@ -206,18 +206,26 @@ static class Shell
             if (!IsWindowVisible(bar)) { Fade(bar, true); ShowWindowAsync(bar, 8); } // 工作列被隱藏時收不到按鍵；以全透明的狀態叫出，面板關閉後再藏起來
             for (int i = 0; i < 20 && !IsWindowVisible(bar); i++) await Task.Delay(10);
             Fade(TrayPanel, true); // Windows 會先把它放在工作列旁邊，移到定位後才讓人看到
-            WinKey('B');           // 展開自動隱藏的工作列，焦點移到「顯示隱藏的圖示」
-            if (!win11)
+            // 展開自動隱藏的工作列。Win11 用切換焦點的方式：用鍵盤的話，Windows 會選取第一個圖示並冒出它的說明
+            if (win11) SetForegroundWindow(bar);
+            else
             {
+                WinKey('B');
                 await Task.Delay(120);
                 keybd_event(0x0D, 0, 0, 0);
                 keybd_event(0x0D, 0, 2, 0);
             }
             // 按鈕要等工作列展開才會出現，剛展開時按了也可能沒反應，所以沒打開就再按；沒有隱藏的圖示時什麼都不會發生
+            int retries = 0;
             for (long start = Environment.TickCount64; !IsWindowVisible(TrayPanel) && Environment.TickCount64 - start < 1500;)
             {
                 bool pressed = win11 && await Task.Run(() => PressTrayButton(bar));
                 for (int i = 0; i < (pressed ? 12 : 1) && !IsWindowVisible(TrayPanel); i++) await Task.Delay(15);
+                if (!win11 || IsWindowVisible(TrayPanel) || Environment.TickCount64 - start < 350 * (retries + 1)) continue;
+                if (++retries == 3) { WinKey('B'); continue; }
+                SetForegroundWindow(beforeTray); // 工作列沒有反應，重新切換一次
+                await Task.Delay(30);
+                SetForegroundWindow(bar);
             }
             while (IsWindowVisible(TrayPanel)) // 打開期間 Windows 可能又把它移回下方
             {
