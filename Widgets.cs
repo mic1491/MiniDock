@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Windows.Devices.Geolocation;
 using Windows.Media.Control;
 
 namespace MiniDock;
@@ -134,9 +135,22 @@ static class Widgets
         dc.DrawGeometry(Brushes.White, null, Geometry.Parse("M108,96 L162,128 L108,160 Z"));
     }
 
+    /// <summary>設定天氣地點的兩個選項。</summary>
+    public static void AddCity(ItemCollection items, Settings settings)
+    {
+        items.Add("使用目前位置", async () =>
+        {
+            settings.City = MiniDock.Weather.Here;
+            settings.Save();
+            if (await MiniDock.Weather.Locate() == null) Shell.Launch("ms-settings:privacy-location"); // 讓使用者開啟定位
+            MiniDock.Weather.Update(settings.City, true);
+        }, settings.City == MiniDock.Weather.Here);
+        items.Add("設定城市⋯", () => AskCity(settings));
+    }
+
     public static void AskCity(Settings settings)
     {
-        if (Ask("天氣：輸入城市（例如 Taipei）", settings.City) is not { Length: > 0 } city) return;
+        if (Ask("天氣：輸入城市（例如 Taipei）", settings.City == MiniDock.Weather.Here ? "" : settings.City) is not { Length: > 0 } city) return;
         settings.City = city;
         settings.Save();
         MiniDock.Weather.Update(city);
@@ -165,6 +179,7 @@ static class Weather
     public static double? Temperature;
     public static int Code;
     public static bool Day = true;
+    public const string Here = "目前位置";
     public static string Label = "點一下設定城市";
 
     public static string Place = "";
@@ -179,17 +194,27 @@ static class Weather
     static DateTime next;
 
     /// <summary>每 30 分鐘更新一次；失敗則 2 分鐘後重試。</summary>
-    public static async void Update(string wanted)
+    public static async void Update(string wanted, bool now = false)
     {
-        if (wanted == "" || wanted == city && DateTime.UtcNow < next) return;
+        if (wanted == "" || !now && wanted == city && DateTime.UtcNow < next) return;
         (city, next) = (wanted, DateTime.UtcNow.AddMinutes(2));
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            using var places = JsonDocument.Parse(await http.GetStringAsync($"https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&name={Uri.EscapeDataString(wanted)}"));
-            if (!places.RootElement.TryGetProperty("results", out var results)) { (Temperature, Label) = (null, $"找不到「{wanted}」"); return; }
-            string At(string axis) => results[0].GetProperty(axis).GetDouble().ToString(CultureInfo.InvariantCulture);
-            using var data = JsonDocument.Parse(await http.GetStringAsync($"https://api.open-meteo.com/v1/forecast?latitude={At("latitude")}&longitude={At("longitude")}&timezone=auto&forecast_days=2&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset"));
+            string latitude, longitude;
+            if (wanted == Here)
+            {
+                if (await Locate() is not { } here) { if (Temperature == null || Place != Here) (Temperature, Place, Label) = (null, "", "Windows 未允許定位"); return; }
+                (latitude, longitude) = here;
+            }
+            else
+            {
+                using var places = JsonDocument.Parse(await http.GetStringAsync($"https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&name={Uri.EscapeDataString(wanted)}"));
+                if (!places.RootElement.TryGetProperty("results", out var results)) { (Temperature, Label) = (null, $"找不到「{wanted}」"); return; }
+                string At(string axis) => results[0].GetProperty(axis).GetDouble().ToString(CultureInfo.InvariantCulture);
+                (latitude, longitude) = (At("latitude"), At("longitude"));
+            }
+            using var data = JsonDocument.Parse(await http.GetStringAsync($"https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&timezone=auto&forecast_days=2&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset"));
             if (wanted != city) return; // 等待時又換了城市
             Read(wanted, data.RootElement);
             next = DateTime.UtcNow.AddMinutes(30);
@@ -198,6 +223,18 @@ static class Weather
         {
             if (Temperature == null) Label = "無法取得天氣";
         }
+    }
+
+    /// <summary>Windows 定位；只取到小數兩位（約一公里），足夠查天氣。不允許或失敗時為 null。</summary>
+    public static async Task<(string Latitude, string Longitude)?> Locate()
+    {
+        try
+        {
+            if (await Geolocator.RequestAccessAsync() != GeolocationAccessStatus.Allowed) return null;
+            var at = (await new Geolocator { DesiredAccuracy = PositionAccuracy.Default }.GetGeopositionAsync(TimeSpan.FromHours(1), TimeSpan.FromSeconds(20))).Coordinate.Point.Position;
+            return (at.Latitude.ToString("0.00", CultureInfo.InvariantCulture), at.Longitude.ToString("0.00", CultureInfo.InvariantCulture));
+        }
+        catch { return null; } // 定位服務關閉或逾時
     }
 
     static void Read(string place, JsonElement root)

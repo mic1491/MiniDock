@@ -10,7 +10,8 @@ Windows 10／11 的 macOS 風格 Dock 與頂部選單列。C# + WPF，無第三�
 系統選單、目前程式、視窗、前往、桌面（虛擬桌面）；右側為隱藏的圖示、輸入法、音量、藍牙、網路（有線／Wi‑Fi 清單）、電池、搜尋、控制中心、時鐘。可在 Dock 右鍵選單開關。
 
 ## Dock 操作
-- 天氣：圖示與溫度，點開有逐時預報與日出日落；只送出你輸入的城市（Open‑Meteo）
+- 控制中心：Wi‑Fi 與藍牙開關、深色模式、截圖、投影、音量、亮度（螢幕支援才顯示）、正在播放
+- 天氣：圖示與溫度，點開有逐時預報與日出日落；可輸入城市或使用目前位置（Open‑Meteo）
 - 點擊：啟動／切到前景／最小化；多個視窗時輪流切換
 - 資源回收筒按右鍵：清空
 - 拖曳：重新排序；拖出 Dock = 移除（化成一團雲）；把程式、捷徑、資料夾、本機、控制台拖進來 = 釘選
@@ -34,7 +35,7 @@ Windows 10／11 的 macOS 風格 Dock 與頂部選單列。C# + WPF，無第三�
 
 設定檔與錯誤記錄位於 `%AppData%\MiniDock`。
 
-天氣來自 [Open‑Meteo](https://open-meteo.com/)，只在加入天氣小工具並輸入城市後才會連線，只送出該城市名稱與座標。其他功能不會自行連線。
+天氣來自 [Open‑Meteo](https://open-meteo.com/)，只在設定城市或選擇「使用目前位置」後才會連線，只送出城市名稱與座標；使用目前位置時，座標只取到約一公里。其他功能不會自行連線。
 
 ## 編譯
 需要 .NET 10 SDK：`dotnet publish -c Release -o dist`
@@ -49,6 +50,7 @@ Windows 10／11 的 macOS 風格 Dock 與頂部選單列。C# + WPF，無第三�
 - `Updater.cs`：更新與關於
 - `Tidy.cs`：一鍵整理桌面與復原
 - `Ghost.cs`：拖出 Dock 的圖示與消失動畫
+- `ControlCenter.cs`：控制中心與螢幕亮度
 - `Widgets.cs`：日曆、時鐘、天氣、音樂
 - `InputMethod.cs`、`Audio.cs`、`Wireless.cs`：輸入法、音量、Wi‑Fi 與藍牙
 - `Media.cs`：照片輪播與影片

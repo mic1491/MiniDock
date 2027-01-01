@@ -486,8 +486,17 @@ static class Shell
         }
     }
 
-    public static bool DarkMode => Registry.GetValue(
-        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is not 1;
+    public static bool DarkMode
+    {
+        get => Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is not 1;
+        set
+        {
+            foreach (var name in new[] { "SystemUsesLightTheme", "AppsUseLightTheme" })
+                Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", name, value ? 0 : 1);
+            SendNotifyMessage(0xFFFF, 0x1A, 0, "ImmersiveColorSet"); // 通知所有程式重新讀取
+        }
+    }
 
     public static string Wallpaper()
     {
@@ -539,6 +548,7 @@ static class Shell
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
     [DllImport("imm32")] static extern nint ImmGetDefaultIMEWnd(nint h);
     [DllImport("user32")] static extern nint GetKeyboardLayout(int thread);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SendNotifyMessage(nint h, int message, nint w, string l);
     [DllImport("user32")] static extern nint SendMessageTimeout(nint h, int message, nint w, nint l, int flags, int timeout, out nint result);
     [DllImport("user32")] static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int height, int flags);
     [DllImport("ole32")] static extern int PropVariantClear(ref PropVariant v);
