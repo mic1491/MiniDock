@@ -227,6 +227,7 @@ static class Shell
                 await Task.Delay(30);
                 SetForegroundWindow(bar);
             }
+            bool tips = false; // 滑鼠移進面板後才讓說明氣泡出現
             while (IsWindowVisible(TrayPanel)) // 打開期間 Windows 可能又把它移回下方
             {
                 nint panel = TrayPanel;
@@ -234,6 +235,7 @@ static class Shell
                 int left = right - (r.R - r.L);
                 if (r.L != left || r.T != top) SetWindowPos(panel, -1, left, top, 0, 0, 0x11); // 只移動，不改大小與焦點
                 else if (opening) { Fade(panel, false); opening = false; }
+                FadeTips(bar, tips |= GetCursorPos(out var p) && p.X >= r.L && p.X < r.R && p.Y >= r.T && p.Y < r.B);
                 await Task.Delay(15);
                 if (closing != 0 && Environment.TickCount64 - closing > 600) { closing = Environment.TickCount64; await Task.Run(() => PressTrayButton(bar)); }
             }
@@ -242,8 +244,17 @@ static class Shell
         {
             if (GetForegroundWindow() == bar) SetForegroundWindow(beforeTray); // 焦點留在工作列上的話，下方會冒出按鈕的提示文字
             Fade(TrayPanel, false);
+            FadeTips(bar, true);
             (opening, watching, closing) = (false, false, 0);
         }
+    }
+
+    /// <summary>顯示或藏起檔案總管的說明氣泡：面板打開時焦點在第一個圖示上，Windows 會自己冒出它的說明。</summary>
+    static void FadeTips(nint bar, bool show)
+    {
+        GetWindowThreadProcessId(bar, out int explorer);
+        for (nint tip = 0; (tip = FindWindowEx(0, tip, "Xaml_WindowedPopupClass", null)) != 0;)
+            if (GetWindowThreadProcessId(tip, out int owner) != 0 && owner == explorer && (!show || (GetWindowLongPtr(tip, -20) & 0x80000) != 0)) Fade(tip, !show);
     }
 
     /// <summary>直接按 Win11 工作列上「顯示隱藏的圖示」。</summary>
