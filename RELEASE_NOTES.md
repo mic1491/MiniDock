@@ -1,7 +1,7 @@
-MiniDock v20（測試版）：Windows 10／11 的 macOS 風格 Dock 與頂部選單列。
+MiniDock v21（測試版）：Windows 10／11 的 macOS 風格 Dock 與頂部選單列。
 
 ## 修正
-- 點頂部的「‹」時，第一個圖示不會自己被選取並冒出說明；滑鼠移到圖示上才會顯示
+- 點頂部的「‹」時，不會再自己冒出圖示的說明氣泡；滑鼠移進面板後才會顯示
 
 ## 下載
 - MiniDock-windows-x64.zip（約 62 MB）：解壓縮後執行 MiniDock.exe
