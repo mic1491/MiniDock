@@ -66,6 +66,22 @@ class Boxes
         return added;
     }
 
+    /// <summary>拖動時吸附：靠近螢幕邊緣或附近的格子就對齊，相鄰時保持固定間距。</summary>
+    public (double X, double Y) Snap(BoxWindow moving, Rect r)
+    {
+        const double Gap = 14, Near = 12;
+        List<double> xs = [Screen.X + 16, Screen.Right - 16 - r.Width], ys = [Screen.Y + 48];
+        foreach (var o in windows.Where(w => w != moving).Select(w => new Rect(w.Left, w.Top, w.Width, w.Height)))
+        {
+            bool beside = r.Top < o.Bottom + Gap + Near && o.Top < r.Bottom + Gap + Near, stacked = r.Left < o.Right + Gap + Near && o.Left < r.Right + Gap + Near;
+            if (!beside || !stacked) continue; // 只看緊鄰的格子，不會被遠處的拉走
+            xs.AddRange([o.Left, o.Right - r.Width, o.Right + Gap, o.Left - Gap - r.Width]);
+            ys.AddRange([o.Top, o.Bottom - r.Height, o.Bottom + Gap, o.Top - Gap - r.Height]);
+        }
+        static double Closest(double value, List<double> lines) => lines.MinBy(l => Math.Abs(l - value)) is var line && Math.Abs(line - value) <= Near ? line : value;
+        return (Closest(r.X, xs), Closest(r.Y, ys));
+    }
+
     /// <summary>從右上角往下找第一個空位，滿了就往左一欄。</summary>
     void FindSpace(Box box)
     {
@@ -316,11 +332,11 @@ class BoxWindow : Window
             editor.TextChanged += (_, _) => (Box.Text, unsaved) = (editor.Text, true);
         }
 
-        head.DragDelta += (_, e) => { Left += e.HorizontalChange; Top += e.VerticalChange; };
+        head.DragDelta += (_, e) => (Left, Top) = owner.Snap(this, new(Left + e.HorizontalChange, Top + e.VerticalChange, Width, Height));
         head.DragCompleted += (_, e) =>
         {
             if (e.HorizontalChange == 0 && e.VerticalChange == 0) return;
-            (Box.X, Box.Y) = (Math.Round((Left - owner.Screen.X) / 8) * 8, Math.Round((Top - owner.Screen.Y) / 8) * 8); // 對齊 8 點格線，容易排整齊
+            (Box.X, Box.Y) = (Left - owner.Screen.X, Top - owner.Screen.Y);
             Place(true);
         };
         head.MouseDoubleClick += (_, _) =>
