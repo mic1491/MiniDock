@@ -60,7 +60,6 @@ function Panel($name, $open) {
 mkdir $dock -Force | Out-Null
 'test' | Set-Content "$env:USERPROFILE\Desktop\smoke.txt"
 @{ Pins = @('minidock:apps'); AppsPinned = $true; DesktopPinned = $true; ClockPinned = $true; SystemPinned = $true; AutoUpdate = $false; HideTaskbar = $true; BoxesOn = $true } | ConvertTo-Json | Set-Content "$dock\settings.json"
-$note = Start-Process notepad -PassThru
 $p = Start-Process $Exe -PassThru
 $null = $p.Handle # 之後才讀得到結束代碼
 Check '啟動' (Until { $w = [U]::Windows($p.Id); ($w -contains 'MiniDock') -and ($w -contains 'MiniDock Menu Bar') -and ($w -contains 'MiniDock Box') } 20) ([U]::Windows($p.Id) -join ', ')
@@ -77,7 +76,7 @@ Check '閒置 CPU' ($cpu -le 20) "$cpu% 單核心"
 
 $script:shoot = $true
 foreach ($name in '視窗', '前往', '桌面', '系統監測', '天氣', '輸入法', '音量', '藍牙', '網路', '控制中心') { $problem = Panel $name { Press $name }; Check "選單：$name" (!$problem) $problem }
-$icon = [int]($screen.Width / 2 - 31), [int]($screen.Height - 46) # Dock 上有兩個圖示，第一個是「應用程式」
+$icon = [int]($screen.Width / 2 - 31), [int]($screen.Height - 46) # 測試機開著一個終端機，所以 Dock 上有兩個圖示，第一個是「應用程式」
 $launcher = { [U]::Click($icon[0], $icon[1], $false); $true }
 $problem = Panel '啟動台' $launcher; Check '啟動台' (!$problem) $problem
 $null = Press '隱藏的圖示'; Check '隱藏的圖示：打開' (Until { [U]::Shown('TopLevelWindowForOverflowXamlIsland') }); Start-Sleep -m 600; Shot '隱藏的圖示'
@@ -87,10 +86,12 @@ Check '工作列仍然隱藏' (![U]::Shown('Shell_TrayWnd'))
 # 反覆開關，看記憶體會不會一直增加
 $script:shoot = $false
 $marks = @()
+$problems = @()
 foreach ($round in 1..3) {
-  foreach ($i in 1..4) { foreach ($name in '控制中心', '系統監測') { $problem = Panel $name { Press $name }; if ($problem) { Check "反覆開關：$name" $false $problem } }; $problem = Panel '啟動台' $launcher; if ($problem) { Check '反覆開關：啟動台' $false $problem } }
+  foreach ($i in 1..4) { $problems += (Panel '控制中心' { Press '控制中心' }), (Panel '系統監測' { Press '系統監測' }), (Panel '啟動台' $launcher) | Where-Object { $_ } }
   Start-Sleep 2; $marks += Private
 }
+Check '反覆開關' (!$problems) ($problems -join '、')
 Check '反覆開關的記憶體' ($marks[2] - $marks[1] -le 15) "每 12 次後：$($marks -join ' → ') MB"
 $p.Refresh(); "[數字] 使用後：工作集 $([int]($p.WorkingSet64 / 1MB)) MB，私有 $(Private) MB"
 
@@ -102,6 +103,5 @@ Check '還原工作列' (Until { [U]::Shown('Shell_TrayWnd') })
 Start-Sleep -m 500; Shot '結束後'
 Check '沒有當掉紀錄' (!(Test-Path "$dock\crash.log")) (Get-Content "$dock\crash.log" -ea 0 | Select-Object -First 8 | Out-String)
 if (!$p.HasExited) { Stop-Process $p -Force }
-Stop-Process $note -ea 0
 if ($failed) { throw "$($failed.Count) 項失敗：$($failed -join '、')" }
 '全部通過'
