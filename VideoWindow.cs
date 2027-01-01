@@ -131,12 +131,13 @@ class VideoWindow : Window
         clear.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         var thumb = new Thumb { Cursor = cursor, Template = new ControlTemplate(typeof(Thumb)) { VisualTree = clear } };
         thumb.DragStarted += (_, _) => (grabbed, before, dragged) = (Shell.Cursor(), new(Left, Top, Width, Height), false);
-        thumb.DragDelta += (_, _) =>
+        void Drag()
         {
             var d = (Shell.Cursor() - grabbed) / VisualTreeHelper.GetDpi(this).DpiScaleX;
             if (dragged |= d.Length > 4) drag(before, d);
-        };
-        thumb.DragCompleted += (_, _) => { if (!dragged) Toggle(); };
+        }
+        thumb.DragDelta += (_, _) => Drag();
+        thumb.DragCompleted += (_, _) => { Drag(); if (!dragged) Toggle(); }; // 放開前的最後一小段也要算
         return thumb;
     }
 
