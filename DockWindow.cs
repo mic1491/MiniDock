@@ -95,7 +95,7 @@ class DockWindow : Window
             Shell.MakeOverlay(handle);
             space = new(handle, 3);
             Shell.WatchFlash(handle, Flashed);
-            hotkey = new(handle, () => ToggleLauncher(Shell.Launcher, screen.Left + screen.Width / 2));
+            hotkey = new(handle, () => { closed = default; ToggleLauncher(Shell.Launcher, screen.Left + screen.Width / 2); }); // 沒有「點 Dock 時已先關閉」的問題，不必等 0.4 秒
             hotkey.Set(settings.LauncherKey);
             Tick();
             timer.Start();

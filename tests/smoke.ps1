@@ -80,7 +80,8 @@ foreach ($name in '視窗', '前往', '桌面', '系統監測', '天氣', '輸�
 $icon = [int]($screen.Width / 2 - 70), [int]($screen.Height - 46) # Dock 上有三個圖示：「應用程式」、失效的釘選、測試機開著的終端機
 $launcher = { [U]::Click($icon[0], $icon[1], $false); $true }
 $problem = Panel '啟動台' $launcher; Check '啟動台' (!$problem) $problem
-$problem = Panel '快速鍵與方向鍵' { [U]::Combo(18, 32); Start-Sleep 2; 39, 39, 40 | ForEach-Object { [U]::Key($_); Start-Sleep -m 80 }; (Count) -gt $before }; Check '快速鍵叫出啟動台' (!$problem) $problem
+$problem = Panel '快速鍵與方向鍵' { [U]::Combo(18, 32); Start-Sleep 2; 39, 39, 40 | ForEach-Object { [U]::Key($_); Start-Sleep -m 80 }; $script:typing = $auto::FocusedElement.Current.ProcessId -eq $p.Id; (Count) -gt $before }; Check '快速鍵叫出啟動台' (!$problem) $problem
+Check '快速鍵打開後可以直接打字' $typing
 $problem = Panel '失效的釘選' { [U]::Click($icon[0] + 62, $icon[1], $false); $null = Until { Find '重新指定位置⋯' }; !!(Find '重新指定位置⋯') }; Check '失效的釘選可以重新指定' (!$problem) $problem
 $null = Press '隱藏的圖示'; Check '隱藏的圖示：打開' (Until { [U]::Shown('TopLevelWindowForOverflowXamlIsland') }); Start-Sleep -m 600; Shot '隱藏的圖示'
 $null = Press '隱藏的圖示'; Check '隱藏的圖示：關上' (Until { ![U]::Shown('TopLevelWindowForOverflowXamlIsland') })
