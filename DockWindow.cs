@@ -82,7 +82,8 @@ class DockWindow : Window
         if (!settings.AppsPinned) AddPins(1, Shell.Launcher);
         if (!settings.DesktopPinned) AddPins(2, Widgets.Desktop);
         if (!settings.ClockPinned) AddPins(settings.Pins.IndexOf(Shell.RecycleBin) is var bin and >= 0 ? bin : settings.Pins.Count, Widgets.Calendar, Widgets.Clock);
-        settings.AppsPinned = settings.DesktopPinned = settings.ClockPinned = true;
+        if (!settings.SystemPinned) AddPins(settings.Pins.IndexOf(Shell.RecycleBin) is var end and >= 0 ? end : settings.Pins.Count, Shell.Computer, Shell.ControlPanel, Shell.SettingsApp);
+        settings.AppsPinned = settings.DesktopPinned = settings.ClockPinned = settings.SystemPinned = true;
         settings.Save();
         foreach (var id in settings.Pins) items.Add(new(id, true));
         timer.Tick += (_, _) => Tick();
@@ -124,7 +125,7 @@ class DockWindow : Window
         }
         if (settings.BoxesOn && boxes == null) boxes = new(settings, new WindowInteropHelper(this).Handle, glass, dark, screen, dpi);
         boxes?.KeepOnDesktop();
-        if (tick % 20 == 3) boxes?.Refresh(); // 每 2 秒
+        if (tick % 20 == 3) { boxes?.Refresh(); Weather.Update(settings.City); Updater.Daily(settings); } // 每 2 秒
         if (tick % 80 == 2 && !hidden) foreach (var item in items) NextPhoto(item); // 每 8 秒
         UpdateHidden();
         UpdateWindowPreview();
@@ -205,7 +206,6 @@ class DockWindow : Window
     {
         foreach (var item in items)
         {
-            if (item.Id == Widgets.Weather) Weather.Update(settings.City);
             if (item.Id == Widgets.Music && tick % 20 == 1) Player.Update(); // 每 2 秒
             var key = Widgets.Key(item.Id);
             if (key == item.Key) continue;
@@ -604,13 +604,7 @@ class DockWindow : Window
 
     void ToggleWidget(string id) => SetPinned(items.Find(i => i.Id == id) ?? new(id, false), !items.Any(i => i.Id == id));
 
-    void AskCity()
-    {
-        if (Widgets.Ask("天氣：輸入城市（例如 Taipei）", settings.City) is not { Length: > 0 } city) return;
-        settings.City = city;
-        settings.Save();
-        Weather.Update(city);
-    }
+    public void AskCity() => Widgets.AskCity(settings);
 
     // ───── 視窗預覽 ─────
 
@@ -765,7 +759,12 @@ class DockWindow : Window
     public void AddDesktop(ItemCollection entries)
     {
         entries.Add("桌面格子", ToggleBoxes, settings.BoxesOn);
-        if (boxes != null) entries.Add("新增資料夾格子⋯", boxes.AddFolder);
+        if (boxes is { } on)
+        {
+            entries.Add("新增資料夾格子⋯", on.AddFolder);
+            foreach (var (id, name, _, _) in DeskWidgets.All) entries.Add($"新增{name}", () => on.AddWidget(id));
+            entries.Add(new Separator());
+        }
         entries.Add("一鍵整理桌面⋯", () => Tidy.Start(settings.Pins!));
         if (Tidy.CanUndo) entries.Add("復原上次整理", Tidy.StartUndo);
         bool icons = Shell.DesktopIcons;
@@ -790,6 +789,8 @@ class DockWindow : Window
         entries.AddSlider("大小", 36, 88, BaseSize, value => { settings.DockSize = value; Wake(); });
         entries.AddSlider("透明度", 0, 1, settings.Transparency, value => { settings.Transparency = value; Wake(); });
         entries.Add("視窗不擋住 Dock", () => { settings.ReserveSpace = !settings.ReserveSpace; settings.Save(); }, settings.ReserveSpace);
+        entries.Add("自動檢查更新", () => { settings.AutoUpdate = !settings.AutoUpdate; settings.Save(); }, settings.AutoUpdate);
+        entries.Add($"檢查更新（目前 v{Updater.Current}）", () => Updater.Check(settings, true));
         entries.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);
         entries.Add("隱藏 Windows 工作列", ToggleTaskbar, settings.HideTaskbar);
         entries.Add("開機時啟動", () => Shell.RunAtStartup = !Shell.RunAtStartup, Shell.RunAtStartup);

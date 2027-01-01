@@ -18,7 +18,7 @@ class MenuBar : Window
     readonly DockPanel panel = new();
     readonly TextBlock appName = new() { FontWeight = FontWeights.Bold, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock clock = new();
-    readonly MenuItem battery, network, input, volume, bluetooth;
+    readonly MenuItem battery, network, input, volume, bluetooth, weather;
     Brush badgeText = Brushes.White;
     string badge = "";
     bool? native;
@@ -28,7 +28,7 @@ class MenuBar : Window
     Shell.AppBar space = null!;
     Rect placed;
     double dpi = 1;
-    string volumeKey = "";
+    string volumeKey = "", weatherKey = "-";
     int tick;
 
     public MenuBar(DockWindow dock)
@@ -52,6 +52,7 @@ class MenuBar : Window
 
         var right = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Padding = new(0, 0, 6, 0), HorizontalAlignment = HorizontalAlignment.Right };
         right.Items.Add(Button(Glyph("M10,4.5 L6.5,8 L10,11.5"), () => Shell.OpenTrayPanel((int)((Left + Width - 8) * dpi), (int)((Top + Height + 6) * dpi))));
+        right.Items.Add(weather = Header("", WeatherMenu));
         right.Items.Add(input = Header("", InputMenu));
         right.Items.Add(volume = Header("", VolumeMenu));
         volume.MouseWheel += (_, e) => { Audio.Volume += e.Delta > 0 ? 0.04f : -0.04f; UpdateVolume(); };
@@ -114,8 +115,38 @@ class MenuBar : Window
             (var text, native) = InputMethod.Current(target != 0 ? target : Shell.GetForegroundWindow());
             if (text != badge) input.Header = Badge(badge = text);
         }
-        if (tick % 10 == 0) UpdateVolume();
+        if (tick % 10 == 0) { UpdateVolume(); UpdateWeather(); }
         if (tick++ % 50 == 0) UpdateStatus(); // 每 5 秒
+    }
+
+    /// <summary>還沒設定城市時只顯示淡色圖示。</summary>
+    void UpdateWeather()
+    {
+        var (code, day, known) = (Weather.Code, Weather.Day, Weather.Temperature != null);
+        var key = known ? $"{code}{day}{Weather.Temperature:0}" : "";
+        if (key == weatherKey) return;
+        weatherKey = key;
+        const string cloud = "A2.8,2.8 0 0 1 4.5,Y A3.8,3.8 0 0 1 11.7,Z A2.7,2.7 0 0 1 11.5,X Z";
+        var icon = code > 50 ? "M4.5,10 " + cloud.Replace("X", "10").Replace("Y", "4.4").Replace("Z A", "4.6 A") + " M6,12 L5.3,14 M9,12 L8.3,14 M12,12 L11.3,14"
+            : code > 1 ? "M4.5,12 " + cloud.Replace("X", "12").Replace("Y", "6.4").Replace("Z A", "6.6 A")
+            : day ? "M8,5 A3,3 0 1 1 7.99,5 M8,1.5 V2.5 M8,13.5 V14.5 M1.5,8 H2.5 M13.5,8 H14.5 M3.4,3.4 L4.1,4.1 M11.9,11.9 L12.6,12.6 M12.6,3.4 L11.9,4.1 M4.1,11.9 L3.4,12.6"
+            : "M13,9.5 A5.5,5.5 0 1 1 6.5,3 A4.5,4.5 0 0 0 13,9.5 Z";
+        weather.Header = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { Glyph(icon, known ? 1 : 0.5), new TextBlock { Text = known ? $"{Weather.Temperature:0}°" : "", Margin = new(known ? 5 : 0, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } },
+        };
+    }
+
+    void WeatherMenu(ItemCollection items)
+    {
+        if (Weather.Place != "")
+        {
+            items.Add(new MenuItem { Header = new DeskWidgets.Card(DeskWidgets.Weather, false) { Width = 340, Height = 170 }, StaysOpenOnClick = true });
+            items.Add(new MenuItem { Header = $"日出 {Weather.Sunrise:H:mm}　日落 {Weather.Sunset:H:mm}", IsEnabled = false });
+        }
+        else items.Add(new MenuItem { Header = Weather.Label == "點一下設定城市" ? "還沒設定城市" : Weather.Label, IsEnabled = false });
+        items.Add("設定城市⋯", dock.AskCity);
     }
 
     void UpdateVolume()
@@ -168,6 +199,7 @@ class MenuBar : Window
 
     void SystemMenu(ItemCollection items)
     {
+        items.Add("關於 MiniDock", Updater.About);
         items.Add("關於這台電腦", () => Shell.Launch("ms-settings:about"));
         items.Add("系統設定", () => Shell.Launch("ms-settings:"));
         items.Add("工作管理員", () => Shell.Launch("taskmgr.exe"));

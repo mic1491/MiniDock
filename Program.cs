@@ -15,13 +15,18 @@ class Settings
     public bool AppsPinned { get; set; }                 // 是否已加入「應用程式」圖示（只加一次，移除後不再出現）
     public bool DesktopPinned { get; set; }              // 同上，「桌面疊放」
     public bool ClockPinned { get; set; }                // 同上，「日曆」與「時鐘」
+    public bool SystemPinned { get; set; }               // 同上，「本機」「控制台」「設定」
     public double DockSize { get; set; } = 54;           // 圖示大小，36～88
     public double Transparency { get; set; }             // 底板透明度，0 = 毛玻璃，1 = 只剩圖示
     public bool ReserveSpace { get; set; } = true;       // 保留 Dock 的空間；關閉則被視窗蓋到時自動隱藏
     public bool MenuBar { get; set; } = true;            // 頂部選單列
     public bool BoxesOn { get; set; }                    // 桌面格子
     public bool BoxesHideIcons { get; set; } = true;     // 有格子時隱藏原本的桌面圖示
+    public double BoxTransparency { get; set; }          // 格子底色透明度，0～1
     public List<Box> Boxes { get; set; } = [];
+    public List<string> BoxKinds { get; set; } = [];     // 已經建立過格子的類型；使用者移除後不再自動加回
+    public bool AutoUpdate { get; set; } = true;         // 每天檢查一次新版
+    public int AskedVersion { get; set; }                // 已經詢問過的新版
     public bool HideTaskbar { get; set; }
     public bool TaskbarWasAutoHide { get; set; }         // 還原工作列時用
 
@@ -50,10 +55,16 @@ class Settings
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         using var mutex = new Mutex(true, "MiniDock.SingleInstance", out bool first);
-        if (!first) return;
+        if (!first)
+        {
+            if (!args.Contains("--updated")) return;
+            try { if (!mutex.WaitOne(20_000)) return; } // 等舊版結束
+            catch (AbandonedMutexException) { }         // 舊版已經結束
+        }
+        Updater.CleanUp();
 
         // 軟體繪製：不載入顯示卡驅動，記憶體少很多，也不受驅動問題影響
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
