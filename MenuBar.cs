@@ -148,7 +148,7 @@ class MenuBar : Window
             items.Add(new MenuItem { Header = $"日出 {Weather.Sunrise:H:mm}　日落 {Weather.Sunset:H:mm}", IsEnabled = false });
         }
         else items.Add(new MenuItem { Header = Weather.Label == "點一下設定城市" ? "還沒設定城市" : Weather.Label, IsEnabled = false });
-        items.Add("設定城市⋯", dock.AskCity);
+        dock.AddCity(items);
     }
 
     void UpdateVolume()

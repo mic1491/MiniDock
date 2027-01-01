@@ -584,7 +584,7 @@ class DockWindow : Window
             case Widgets.Clock: Shell.Launch("ms-clock:"); return;
             case Widgets.Music: Player.Command(0); return;
             case Widgets.Weather when settings.City == "": AskCity(); return;
-            case Widgets.Weather: Shell.Launch("https://www.google.com/search?q=" + Uri.EscapeDataString("天氣 " + settings.City)); return;
+            case Widgets.Weather: Shell.Launch("https://www.google.com/search?q=" + Uri.EscapeDataString(settings.City == Weather.Here ? "天氣" : "天氣 " + settings.City)); return;
         }
         if (Shell.Launch(item.Id)) item.BounceTime = 0;
         Wake();
@@ -604,7 +604,8 @@ class DockWindow : Window
 
     void ToggleWidget(string id) => SetPinned(items.Find(i => i.Id == id) ?? new(id, false), !items.Any(i => i.Id == id));
 
-    public void AskCity() => Widgets.AskCity(settings);
+    void AskCity() => Widgets.AskCity(settings);
+    public void AddCity(ItemCollection items) => Widgets.AddCity(items, settings);
 
     // ───── 視窗預覽 ─────
 
@@ -723,7 +724,7 @@ class DockWindow : Window
                 entries.Add("開啟桌面資料夾", () => Shell.Launch(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
                 AddDesktop(entries);
             }
-            if (item.Id == Widgets.Weather) entries.Add("設定城市⋯", AskCity);
+            if (item.Id == Widgets.Weather) Widgets.AddCity(entries, settings);
             if (Media.IsVideo(item.Id))
             {
                 entries.Add(playing == item ? "停止播放" : "在 Dock 上播放", () => ToggleVideo(item));

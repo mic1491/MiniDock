@@ -170,6 +170,7 @@ class Boxes
         return windows[^1];
     }
 
+    public Settings Settings => settings;
     public void AskCity() => Widgets.AskCity(settings);
 
     public string Plan => settings.Boxes.Find(b => b.Id == DeskWidgets.Plan)?.Text ?? "";
@@ -472,7 +473,7 @@ class BoxWindow : Window
             menu.Items.Add(new Separator());
         }
         if (IsFolder) menu.Items.Add("開啟資料夾", () => Shell.Launch(Box.Id));
-        if (Box.Id is DeskWidgets.Weather or DeskWidgets.Sun) menu.Items.Add("設定城市⋯", owner.AskCity);
+        if (Box.Id is DeskWidgets.Weather or DeskWidgets.Sun) Widgets.AddCity(menu.Items, owner.Settings);
         if (!IsCard) menu.Items.Add(Box.Folded ? "展開" : "收合", () => { Box.Folded = !Box.Folded; Place(true); });
         if (!IsCard) menu.Items.AddSlider("透明度", 0, 1, owner.Transparency, value => owner.Transparency = value);
         menu.Closed += (_, _) => owner.Save();
