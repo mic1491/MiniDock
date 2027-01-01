@@ -18,7 +18,8 @@ class MenuBar : Window
     readonly DockPanel panel = new();
     readonly TextBlock appName = new() { FontWeight = FontWeights.Bold, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock clock = new();
-    readonly MenuItem battery, network, input, volume, bluetooth, weather;
+    readonly MenuItem battery, network, input, volume, bluetooth, weather, control;
+    ControlCenter? center;
     Brush badgeText = Brushes.White;
     string badge = "";
     bool? native;
@@ -60,7 +61,7 @@ class MenuBar : Window
         right.Items.Add(battery = Button(null, () => Shell.Launch("ms-settings:powersleep")));
         right.Items.Add(network = Header("", items => WifiMenu(items, true)));
         right.Items.Add(Button(Glyph("M11.2,7 A4.2,4.2 0 1 1 2.8,7 A4.2,4.2 0 1 1 11.2,7 M10.2,10.2 L13.5,13.5"), () => Shell.WinKey('S')));
-        right.Items.Add(Button(Glyph("M5,2.5 H11 A2.2,2.2 0 0 1 11,6.9 H5 A2.2,2.2 0 0 1 5,2.5 Z M5,9.1 H11 A2.2,2.2 0 0 1 11,13.5 H5 A2.2,2.2 0 0 1 5,9.1 Z M5,4.7 H5.01 M11,11.3 H11.01"), () => Shell.WinKey('A')));
+        right.Items.Add(control = Header(Glyph("M5,2.5 H11 A2.2,2.2 0 0 1 11,6.9 H5 A2.2,2.2 0 0 1 5,2.5 Z M5,9.1 H11 A2.2,2.2 0 0 1 11,13.5 H5 A2.2,2.2 0 0 1 5,9.1 Z M5,4.7 H5.01 M11,11.3 H11.01"), ControlMenu));
         right.Items.Add(Button(clock, Shell.OpenCalendar));
 
         DockPanel.SetDock(left, System.Windows.Controls.Dock.Left);
@@ -74,6 +75,7 @@ class MenuBar : Window
             Shell.MakeOverlay(handle);
             space = new(handle, 1);
         };
+        control.SubmenuClosed += (_, _) => { center = null; control.Items.Clear(); control.Items.Add(new Separator()); };
         Closed += (_, _) => space.Release();
     }
 
@@ -115,7 +117,7 @@ class MenuBar : Window
             (var text, native) = InputMethod.Current(target != 0 ? target : Shell.GetForegroundWindow());
             if (text != badge) input.Header = Badge(badge = text);
         }
-        if (tick % 10 == 0) { UpdateVolume(); UpdateWeather(); }
+        if (tick % 10 == 0) { UpdateVolume(); UpdateWeather(); center?.Refresh(); }
         if (tick++ % 50 == 0) UpdateStatus(); // 每 5 秒
     }
 
@@ -309,6 +311,14 @@ class MenuBar : Window
         items.Add("靜音", () => { Audio.Muted = !Audio.Muted; UpdateVolume(); }, Audio.Muted);
         items.Add(new Separator());
         items.Add("音效設定", () => Shell.Launch("ms-settings:sound"));
+    }
+
+    void ControlMenu(ItemCollection items)
+    {
+        center = new(Shell.DarkMode, Connections().Wired, () => { control.IsSubmenuOpen = false; System.Windows.Input.Mouse.Capture(null); });
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+        items.Add(new MenuItem { Header = center, StaysOpenOnClick = true, Template = new(typeof(MenuItem)) { VisualTree = content } });
     }
 
     void InputMenu(ItemCollection items)

@@ -6,7 +6,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>14.0.0</Version>
+    <Version>15.0.0</Version>
     <Company>Matt @ IT 診療室</Company>
     <ApplicationIcon>MiniDock.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
