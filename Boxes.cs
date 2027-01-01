@@ -328,9 +328,15 @@ class BoxWindow : Window
             if (IsCard) { if (box.Id != DeskWidgets.Clock) owner.AskCity(); return; }
             Box.Folded = !Box.Folded; Place(true);
         };
-        grip.DragDelta += (_, e) => { Width = Math.Max(Boxes.Cell * 2 + Boxes.Pad, Width + e.HorizontalChange); Height = Math.Max(Boxes.Head + Boxes.Cell, Height + e.VerticalChange); };
+        grip.DragDelta += (_, e) => { Width = Math.Max(IsWidget ? Boxes.Cell * 2 + Boxes.Pad : 108, Width + e.HorizontalChange); Height = Math.Max(Boxes.Head + Boxes.Cell, Height + e.VerticalChange); };
         if (IsCard) grip.DragDelta += (_, _) => { var (_, _, w, h) = DeskWidgets.All.First(a => a.Id == box.Id); Width = Math.Max(Width, 140 * w / h); Height = Width * h / w; };
-        grip.DragCompleted += (_, _) => { (Box.Width, Box.Height, Box.Folded) = (Width, Height, false); Place(true); };
+        grip.DragCompleted += (_, _) =>
+        {
+            if (!IsWidget) // 對齊整個圖示，不留半格空白
+                (Width, Height) = (24 + 84 * Math.Max(1, Math.Round((Width - 24) / 84)), Boxes.Head + Boxes.Cell * Math.Max(1, Math.Round((Height - Boxes.Head) / Boxes.Cell)));
+            (Box.Width, Box.Height, Box.Folded) = (Width, Height, false);
+            Place(true);
+        };
 
         list.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -445,7 +451,7 @@ class BoxWindow : Window
             if (IsFile(entry))
             {
                 menu.Items.Add("在檔案總管中顯示", () => Shell.Launch("explorer.exe", $"/select,\"{entry.Id}\""));
-                menu.Items.Add("移到資源回收筒", () => Shell.Recycle([entry.Id]));
+                menu.Items.Add(Directory.Exists(entry.Id) ? "把資料夾移到資源回收筒" : "移到資源回收筒", () => Shell.Recycle([entry.Id]));
             }
             menu.Items.Add(new Separator());
         }
@@ -457,6 +463,7 @@ class BoxWindow : Window
         menu.Items.Add("新增資料夾格子⋯", owner.AddFolder);
         menu.Items.Add("重新排列格子", owner.Rearrange);
         if (Box.Id != Media.Other) menu.Items.Add(IsWidget ? "移除" : "移除這個格子（不刪檔案）", () => owner.Remove(this));
+        else menu.Items.Add(new MenuItem { Header = "「其他」放未分類的檔案，不能移除", IsEnabled = false });
         owner.OpenMenu(menu);
     }
 }
