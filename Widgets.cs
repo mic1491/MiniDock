@@ -55,9 +55,9 @@ static class Widgets
 
     static readonly Rect Full = new(0, 0, 256, 256);
 
-    static Brush Fade(uint top, uint bottom) => new LinearGradientBrush(Rgb(top), Rgb(bottom), 90);
-    static Color Rgb(uint c) => Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c);
-    static Pen Round(Brush brush, double width) => new(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+    public static Brush Fade(uint top, uint bottom) => new LinearGradientBrush(Rgb(top), Rgb(bottom), 90);
+    public static Color Rgb(uint c) => Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c);
+    public static Pen Round(Brush brush, double width) => new(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
 
     static void Centered(DrawingContext dc, string text, double size, Brush brush, double y, FontWeight weight)
     {
@@ -97,8 +97,17 @@ static class Widgets
     static void DrawWeather(DrawingContext dc)
     {
         var (code, day) = (MiniDock.Weather.Code, MiniDock.Weather.Day);
+        dc.DrawRectangle(Sky(code, day), null, Full);
+        DrawSky(dc, code, day);
+        Centered(dc, MiniDock.Weather.Temperature is { } t ? $"{t:0}°" : "–", 84, Brushes.White, 196, FontWeights.SemiBold);
+    }
+
+    public static Brush Sky(int code, bool day) => !day ? Fade(0x0B1B3A, 0x33507E) : code <= 1 ? Fade(0x2F8DF5, 0x86C8FF) : Fade(0x5B7C9E, 0xA3B9CC);
+
+    /// <summary>太陽、月亮、雲、雨、雪；約佔 (58,22) 到 (200,146)。</summary>
+    public static void DrawSky(DrawingContext dc, int code, bool day)
+    {
         bool clear = code <= 1, rain = code is >= 51 and <= 67 or >= 80 and <= 82 or >= 95, snow = code is >= 71 and <= 77 or 85 or 86;
-        dc.DrawRectangle(!day ? Fade(0x0B1B3A, 0x33507E) : clear ? Fade(0x2F8DF5, 0x86C8FF) : Fade(0x5B7C9E, 0xA3B9CC), null, Full);
         if (code <= 2) dc.DrawEllipse(day ? Fade(0xFFE34D, 0xFFB800) : Fade(0xFFFFFF, 0xD5DDEE), null, clear ? new(128, 78) : new(160, 62), 40, 40);
         if (!clear)
         {
@@ -108,7 +117,6 @@ static class Widgets
                 for (int i = 0; i < 3; i++)
                     dc.DrawLine(Round(new SolidColorBrush(Rgb(snow ? 0xFFFFFFu : 0x7FD0FF)), 8), new(100 + i * 30, 130), snow ? new(100 + i * 30, 130.1) : new(94 + i * 30, 144));
         }
-        Centered(dc, MiniDock.Weather.Temperature is { } t ? $"{t:0}°" : "–", 84, Brushes.White, 196, FontWeights.SemiBold);
     }
 
     static void DrawMusic(DrawingContext dc)
@@ -124,6 +132,14 @@ static class Widgets
         if (Player.Title == "" || Player.Playing) return;
         dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), null, new(128, 128), 56, 56); // 暫停中
         dc.DrawGeometry(Brushes.White, null, Geometry.Parse("M108,96 L162,128 L108,160 Z"));
+    }
+
+    public static void AskCity(Settings settings)
+    {
+        if (Ask("天氣：輸入城市（例如 Taipei）", settings.City) is not { Length: > 0 } city) return;
+        settings.City = city;
+        settings.Save();
+        MiniDock.Weather.Update(city);
     }
 
     /// <summary>簡單的文字輸入視窗；取消則為 null。</summary>
@@ -151,6 +167,14 @@ static class Weather
     public static bool Day = true;
     public static string Label = "點一下設定城市";
 
+    public static string Place = "";
+    public static double High, Low;
+    public static DateTime Sunrise, Sunset;
+    public static List<(DateTime Time, double Temperature, int Code, bool Day)> Hours = [];
+    public static DateTime Updated;          // 資料有更新時改變，小工具據此重畫
+    static TimeSpan offset;
+    public static DateTime Now => DateTime.UtcNow + offset; // 該城市的當地時間
+
     static string city = "";
     static DateTime next;
 
@@ -165,13 +189,9 @@ static class Weather
             using var places = JsonDocument.Parse(await http.GetStringAsync($"https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&name={Uri.EscapeDataString(wanted)}"));
             if (!places.RootElement.TryGetProperty("results", out var results)) { (Temperature, Label) = (null, $"找不到「{wanted}」"); return; }
             string At(string axis) => results[0].GetProperty(axis).GetDouble().ToString(CultureInfo.InvariantCulture);
-            using var data = JsonDocument.Parse(await http.GetStringAsync($"https://api.open-meteo.com/v1/forecast?latitude={At("latitude")}&longitude={At("longitude")}&current=temperature_2m,weather_code,is_day"));
+            using var data = JsonDocument.Parse(await http.GetStringAsync($"https://api.open-meteo.com/v1/forecast?latitude={At("latitude")}&longitude={At("longitude")}&timezone=auto&forecast_days=2&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset"));
             if (wanted != city) return; // 等待時又換了城市
-            var now = data.RootElement.GetProperty("current");
-            Temperature = now.GetProperty("temperature_2m").GetDouble();
-            Code = now.GetProperty("weather_code").GetInt32();
-            Day = now.GetProperty("is_day").GetInt32() == 1;
-            Label = $"{wanted} {Temperature:0}°C {Describe(Code)}";
+            Read(wanted, data.RootElement);
             next = DateTime.UtcNow.AddMinutes(30);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
@@ -180,7 +200,22 @@ static class Weather
         }
     }
 
-    static string Describe(int code) => code switch
+    static void Read(string place, JsonElement root)
+    {
+        var (now, day, hours) = (root.GetProperty("current"), root.GetProperty("daily"), root.GetProperty("hourly"));
+        Temperature = now.GetProperty("temperature_2m").GetDouble();
+        Code = now.GetProperty("weather_code").GetInt32();
+        Day = now.GetProperty("is_day").GetInt32() == 1;
+        offset = TimeSpan.FromSeconds(root.GetProperty("utc_offset_seconds").GetInt32());
+        (High, Low) = (day.GetProperty("temperature_2m_max")[0].GetDouble(), day.GetProperty("temperature_2m_min")[0].GetDouble());
+        static DateTime Time(JsonElement e) => DateTime.Parse(e.GetString()!, CultureInfo.InvariantCulture);
+        (Sunrise, Sunset) = (Time(day.GetProperty("sunrise")[0]), Time(day.GetProperty("sunset")[0]));
+        Hours = [.. hours.GetProperty("time").EnumerateArray().Select((t, i) => (Time(t), hours.GetProperty("temperature_2m")[i].GetDouble(), hours.GetProperty("weather_code")[i].GetInt32(), hours.GetProperty("is_day")[i].GetInt32() == 1))];
+        (Place, Updated) = (place, DateTime.UtcNow);
+        Label = $"{place} {Temperature:0}°C {Describe(Code)}";
+    }
+
+    public static string Describe(int code) => code switch
     {
         <= 1 => "晴", 2 => "多雲", 3 => "陰", 45 or 48 => "霧", <= 57 => "毛毛雨", <= 67 => "雨", <= 77 => "雪", <= 82 => "陣雨", <= 86 => "陣雪", _ => "雷雨",
     };

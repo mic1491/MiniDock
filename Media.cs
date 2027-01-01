@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace MiniDock;
 
@@ -29,7 +30,7 @@ static class Media
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public const string Programs = "程式與捷徑", Other = "其他";
+    public const string Programs = "程式與捷徑", Other = "其他", Places = "系統";
     static readonly (string Name, string Types)[] Kinds =
     [
         ("圖片", Photos + " .svg .psd .ai"), ("影片", Videos + " .webm"), ("音樂", ".mp3 .m4a .wav .flac .aac .ogg"),
@@ -50,8 +51,19 @@ static class Media
         foreach (var place in places)
             try { files.AddRange(Visible(place)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return [.. files.OrderBy(Kind).ThenByDescending(f => f.LastWriteTimeUtc).Take(most)
+        return [.. SystemPlaces(), .. files.OrderBy(Kind).ThenByDescending(f => f.LastWriteTimeUtc).Take(most)
             .Select(f => (f.FullName, Label(f), KindOf(f)))];
+    }
+
+    /// <summary>本機、網路這些不是檔案，讀桌面資料夾時看不到，所以另外列出。</summary>
+    static IEnumerable<(string, string, string)> SystemPlaces()
+    {
+        yield return (Shell.Computer, "本機", Places);
+        yield return ("shell:Personal", "文件", Places);
+        yield return ("shell:NetworkPlacesFolder", "網路", Places);
+        yield return (Shell.ControlPanel, "控制台", Places);
+        using var hidden = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel");
+        if (hidden?.GetValue("{59031a47-3f72-44a7-89c5-5595fe6b30ee}") is 0) yield return ("shell:Profile", Environment.UserName, Places);
     }
 
     static string Label(FileSystemInfo f) => f.Extension.ToLowerInvariant() is ".lnk" or ".url" ? Path.GetFileNameWithoutExtension(f.Name) : f.Name;

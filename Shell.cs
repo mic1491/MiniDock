@@ -14,7 +14,8 @@ namespace MiniDock;
 static class Shell
 {
     const string Apps = @"shell:AppsFolder\";
-    public const string Launcher = "minidock:apps", RecycleBin = "shell:RecycleBinFolder";
+    public const string Launcher = "minidock:apps", RecycleBin = "shell:RecycleBinFolder", Computer = "shell:MyComputerFolder", ControlPanel = "shell:ControlPanelFolder",
+        SettingsApp = Apps + "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
     // ───── 視窗 ─────
 
@@ -77,9 +78,9 @@ static class Shell
     public static void Minimize(nint hwnd) => ShowWindowAsync(hwnd, 6);
     public static void Close(nint hwnd) => PostMessage(hwnd, 0x10, 0, 0);
 
-    /// <summary>不搶焦點、不出現在 Alt+Tab；clickThrough = 滑鼠直接穿過。</summary>
-    public static void MakeOverlay(nint hwnd, bool clickThrough = false) =>
-        SetWindowLongPtr(hwnd, -20, GetWindowLongPtr(hwnd, -20) | 0x08000000 | 0x80 | (clickThrough ? 0x20 : 0));
+    /// <summary>不搶焦點、不出現在 Alt+Tab；clickThrough = 滑鼠直接穿過；typing = 要能打字，所以可以取得焦點。</summary>
+    public static void MakeOverlay(nint hwnd, bool clickThrough = false, bool typing = false) =>
+        SetWindowLongPtr(hwnd, -20, GetWindowLongPtr(hwnd, -20) | (typing ? 0 : 0x08000000) | 0x80 | (clickThrough ? 0x20 : 0));
 
     /// <summary>請 Windows 告知哪個視窗正在工作列上閃爍（有新訊息）。公開 API，不需注入。</summary>
     public static void WatchFlash(nint hwnd, Action<nint> flashed)
@@ -399,7 +400,7 @@ static class Shell
             }
         }
         catch { } // 讀不到就只顯示已取得的項目
-        return [("shell:MyComputerFolder", "本機"), .. list.OrderBy(a => a.Name, StringComparer.CurrentCulture)];
+        return [(Computer, "本機"), .. list.OrderBy(a => a.Name, StringComparer.CurrentCulture)];
     }
 
     /// <summary>從檔案總管或桌面拖進來的項目，包含「本機」「控制台」這類沒有路徑的系統項目。</summary>
