@@ -35,6 +35,8 @@ if([U]::Win() -ne "gone"){
  [U]::Click($x+[int]($w1*0.7),$y+$h1-21); Start-Sleep -m 900; $frames+=Cap
  [U]::Click($x+200,$y+100); Start-Sleep -m 600; $p1=Cap; Start-Sleep 1; $p2=Cap; $n=0; for($k=0;$k -lt 300;$k++){ $u=$x+40+$k; if($p1.GetPixel($u,$y+80) -ne $p2.GetPixel($u,$y+80)){$n++} }; Say "paused: changed pixels $n"
  [U]::Click($x+200,$y+100); Start-Sleep -m 600; $p1=Cap; Start-Sleep 1; $p2=Cap; $n=0; for($v=20;$v -lt 220;$v+=10){for($k=0;$k -lt 400;$k+=5){ if($p1.GetPixel($x+40+$k,$y+$v) -ne $p2.GetPixel($x+40+$k,$y+$v)){$n++} }}; Say "resumed: changed pixels $n"
+ [U]::Drag($x+100,$y+100,$x+150,$y+400); Say ("dragged to middle -> " + [U]::Win()); $q=[U]::Win() -split "[, x]"; $x=[int]$q[0]; $y=[int]$q[1]
+ [U]::Drag($x+4,$y+4,$x+300,$y+170); Say ("top-left corner in -> " + [U]::Win()); $q=[U]::Win() -split "[, x]"; $x=[int]$q[0]; $y=[int]$q[1]; $w1=[int]$q[2]
  [U]::Click($x+$w1-21,$y+21); Start-Sleep 2; Say ("closed " + [U]::Win()); Mem "after"; $frames+=Cap
 }
 [U]::log|%{"$tag $_"}
