@@ -10,7 +10,7 @@ public static void Click(int x,int y){SetCursorPos(x,y);Thread.Sleep(40);L("CLIC
 [DllImport("user32")]static extern void keybd_event(byte k,byte s,int f,IntPtr e);public static void Key(byte k){L("KEY "+k);keybd_event(k,0,0,IntPtr.Zero);keybd_event(k,0,2,IntPtr.Zero);}public static void Move(int x,int y){int cx=x-60;for(;cx<=x;cx+=10){SetCursorPos(cx,y);mouse_event(1,0,0,0,0);Thread.Sleep(15);}L("MOVED "+x+","+y);}
 public static string Win(){var h=FindWindow(null,"MiniDock Video");if(h==IntPtr.Zero||!IsWindowVisible(h))return "gone";var r=new int[4];GetWindowRect(h,r);return r[0]+","+r[1]+" "+(r[2]-r[0])+"x"+(r[3]-r[1]);}
 public static void Right(int x,int y){SetCursorPos(x,y);Thread.Sleep(600);mouse_event(8,0,0,0,0);Thread.Sleep(30);mouse_event(16,0,0,0,0);}
-public static void Drag(int x,int y,int X,int Y){SetCursorPos(x,y);Thread.Sleep(200);mouse_event(2,0,0,0,0);for(int i=1;i<=20;i++){SetCursorPos(x+(X-x)*i/20,y+(Y-y)*i/20);Thread.Sleep(20);}Thread.Sleep(100);mouse_event(4,0,0,0,0);Thread.Sleep(300);}
+public static void Drag(int x,int y,int X,int Y){SetCursorPos(x,y);Thread.Sleep(200);mouse_event(2,0,0,0,0);Thread.Sleep(150);for(int i=1;i<=20;i++){SetCursorPos(x+(X-x)*i/20,y+(Y-y)*i/20);Thread.Sleep(20);}Thread.Sleep(100);mouse_event(4,0,0,0,0);Thread.Sleep(300);}
 public static void Mark(string s){L("== "+s);}}'
 $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $frames=@()
 function Cap { $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); ,$i }
