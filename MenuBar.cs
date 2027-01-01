@@ -18,8 +18,11 @@ class MenuBar : Window
     readonly DockPanel panel = new();
     readonly TextBlock appName = new() { FontWeight = FontWeights.Bold, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock clock = new();
-    readonly MenuItem battery, network, input, volume, bluetooth, weather, control;
+    readonly MenuItem battery, network, input, volume, bluetooth, weather, control, monitor;
+    readonly (string Name, MenuItem Item)[] optional;
+    readonly Settings settings;
     ControlCenter? center;
+    MonitorPanel? details;
     Brush badgeText = Brushes.White;
     string badge = "";
     bool? native;
@@ -30,11 +33,11 @@ class MenuBar : Window
     Rect placed;
     double dpi = 1;
     string volumeKey = "", weatherKey = "-";
-    int tick;
+    int tick, nextDiskCheck;
 
-    public MenuBar(DockWindow dock)
+    public MenuBar(DockWindow dock, Settings settings)
     {
-        this.dock = dock;
+        (this.dock, this.settings) = (dock, settings);
         Title = "MiniDock Menu Bar";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -52,7 +55,9 @@ class MenuBar : Window
         left.Items.Add(Header("桌面", DesktopMenu));
 
         var right = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Padding = new(0, 0, 6, 0), HorizontalAlignment = HorizontalAlignment.Right };
-        right.Items.Add(Button(Glyph("M10,4.5 L6.5,8 L10,11.5"), () => Shell.OpenTrayPanel((int)((Left + Width - 8) * dpi), (int)((Top + Height + 6) * dpi))));
+        MenuItem tray, search;
+        right.Items.Add(tray = Button(Glyph("M10,4.5 L6.5,8 L10,11.5"), () => Shell.OpenTrayPanel((int)((Left + Width - 8) * dpi), (int)((Top + Height + 6) * dpi))));
+        right.Items.Add(monitor = Header("", MonitorMenu));
         right.Items.Add(weather = Header("", WeatherMenu));
         right.Items.Add(input = Header("", InputMenu));
         right.Items.Add(volume = Header("", VolumeMenu));
@@ -60,9 +65,13 @@ class MenuBar : Window
         right.Items.Add(bluetooth = Header("", BluetoothMenu));
         right.Items.Add(battery = Button(null, () => Shell.Launch("ms-settings:powersleep")));
         right.Items.Add(network = Header("", items => WifiMenu(items, true)));
-        right.Items.Add(Button(Glyph("M11.2,7 A4.2,4.2 0 1 1 2.8,7 A4.2,4.2 0 1 1 11.2,7 M10.2,10.2 L13.5,13.5"), () => Shell.WinKey('S')));
+        right.Items.Add(search = Button(Glyph("M11.2,7 A4.2,4.2 0 1 1 2.8,7 A4.2,4.2 0 1 1 11.2,7 M10.2,10.2 L13.5,13.5"), () => Shell.WinKey('S')));
         right.Items.Add(control = Header(Glyph("M5,2.5 H11 A2.2,2.2 0 0 1 11,6.9 H5 A2.2,2.2 0 0 1 5,2.5 Z M5,9.1 H11 A2.2,2.2 0 0 1 11,13.5 H5 A2.2,2.2 0 0 1 5,9.1 Z M5,4.7 H5.01 M11,11.3 H11.01"), ControlMenu));
         right.Items.Add(Button(clock, Shell.OpenCalendar));
+
+        optional = [("隱藏的圖示", tray), ("系統監測", monitor), ("天氣", weather), ("輸入法", input), ("音量", volume), ("藍牙", bluetooth), ("電池", battery), ("網路", network), ("搜尋", search), ("控制中心", control)];
+        ShowItems();
+        MouseRightButtonUp += (_, e) => { e.Handled = true; ChooseItems(); };
 
         DockPanel.SetDock(left, System.Windows.Controls.Dock.Left);
         panel.Children.Add(left);
@@ -76,6 +85,7 @@ class MenuBar : Window
             space = new(handle, 1);
         };
         control.SubmenuClosed += (_, _) => { center = null; control.Items.Clear(); control.Items.Add(new Separator()); };
+        monitor.SubmenuClosed += (_, _) => { details = null; monitor.Items.Clear(); monitor.Items.Add(new Separator()); Task.Run(SystemMonitor.Stop); };
         Closed += (_, _) => space.Release();
     }
 
@@ -117,8 +127,50 @@ class MenuBar : Window
             (var text, native) = InputMethod.Current(target != 0 ? target : Shell.GetForegroundWindow());
             if (text != badge) input.Header = Badge(badge = text);
         }
-        if (tick % 10 == 0) { UpdateVolume(); UpdateWeather(); center?.Refresh(); }
+        if (tick % 10 == 0) { UpdateVolume(); UpdateWeather(); center?.Refresh(); details?.Refresh(); }
+        if (monitor.IsVisible && tick % (details == null ? 20 : 10) == 0) UpdateMonitor();
         if (tick++ % 50 == 0) UpdateStatus(); // 每 5 秒
+    }
+
+    /// <summary>平常每 2 秒一次；記憶體快滿或硬碟有警告時變成紅色。硬碟每小時檢查一次。</summary>
+    void UpdateMonitor()
+    {
+        SystemMonitor.Update();
+        if (tick >= nextDiskCheck) { nextDiskCheck = tick + 36000; Task.Run(SystemMonitor.CheckDisks); }
+        monitor.Header = new TextBlock { Text = $"CPU {SystemMonitor.Cpu}%  RAM {SystemMonitor.Memory}%", FontSize = 12, MinWidth = 108, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        if (SystemMonitor.Memory >= 90 || SystemMonitor.DiskTrouble) ((TextBlock)monitor.Header).Foreground = Brushes.OrangeRed;
+    }
+
+    void MonitorMenu(ItemCollection items) => Panel(items, monitor, close => details = new(Shell.DarkMode, close));
+
+    /// <summary>在選單裡放入整塊面板，不使用一般選單項目的樣式。</summary>
+    static void Panel(ItemCollection items, MenuItem owner, Func<Action, UIElement> create)
+    {
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+        var panel = create(() => { owner.IsSubmenuOpen = false; System.Windows.Input.Mouse.Capture(null); });
+        items.Add(new MenuItem { Header = panel, StaysOpenOnClick = true, Template = new(typeof(MenuItem)) { VisualTree = content } });
+    }
+
+    void ShowItems()
+    {
+        foreach (var (name, item) in optional) item.Visibility = settings.HiddenItems.Contains(name) ? Visibility.Collapsed : Visibility.Visible;
+        tick = 0; // 立刻更新剛顯示的項目
+    }
+
+    /// <summary>選擇右側要顯示哪些項目。在選單列上按右鍵也會打開。</summary>
+    public void ChooseItems()
+    {
+        var menu = new ContextMenu { Resources = panel.Resources, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, PlacementTarget = clock };
+        foreach (var (name, _) in optional)
+            menu.Items.Add(name, () =>
+            {
+                if (!settings.HiddenItems.Remove(name)) settings.HiddenItems.Add(name);
+                settings.Save();
+                ShowItems();
+            }, !settings.HiddenItems.Contains(name));
+        Shell.SetForegroundWindow(handle); // 否則點選單外面時不會關閉
+        menu.IsOpen = true;
     }
 
     /// <summary>還沒設定城市時只顯示淡色圖示。</summary>
@@ -180,7 +232,7 @@ class MenuBar : Window
         network.ToolTip = wired ? "有線網路" : wifi ? "Wi‑Fi 已連線" : "未連線";
 
         var (percent, charging) = Shell.Battery();
-        battery.Visibility = percent < 0 ? Visibility.Collapsed : Visibility.Visible;
+        battery.Visibility = percent < 0 || settings.HiddenItems.Contains("電池") ? Visibility.Collapsed : Visibility.Visible;
         if (percent < 0) return;
         double width = 15.0 * percent / 100;
         var cell = new Canvas { Width = 24, Height = 16 };
@@ -313,13 +365,7 @@ class MenuBar : Window
         items.Add("音效設定", () => Shell.Launch("ms-settings:sound"));
     }
 
-    void ControlMenu(ItemCollection items)
-    {
-        center = new(Shell.DarkMode, Connections().Wired, () => { control.IsSubmenuOpen = false; System.Windows.Input.Mouse.Capture(null); });
-        var content = new FrameworkElementFactory(typeof(ContentPresenter));
-        content.SetValue(ContentPresenter.ContentSourceProperty, "Header");
-        items.Add(new MenuItem { Header = center, StaysOpenOnClick = true, Template = new(typeof(MenuItem)) { VisualTree = content } });
-    }
+    void ControlMenu(ItemCollection items) => Panel(items, control, close => center = new(Shell.DarkMode, Connections().Wired, close));
 
     void InputMenu(ItemCollection items)
     {

@@ -793,6 +793,7 @@ class DockWindow : Window
         entries.Add("自動檢查更新", () => { settings.AutoUpdate = !settings.AutoUpdate; settings.Save(); }, settings.AutoUpdate);
         entries.Add($"檢查更新（目前 v{Updater.Current}）", () => Updater.Check(settings, true));
         entries.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);
+        if (bar != null) entries.Add("選單列要顯示的項目⋯", () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => bar?.ChooseItems()));
         entries.Add("隱藏 Windows 工作列", ToggleTaskbar, settings.HideTaskbar);
         entries.Add("開機時啟動", () => Shell.RunAtStartup = !Shell.RunAtStartup, Shell.RunAtStartup);
         entries.Add("結束 MiniDock", Close);
@@ -802,7 +803,7 @@ class DockWindow : Window
     {
         if (settings.MenuBar && bar == null)
         {
-            bar = new MenuBar(this);
+            bar = new MenuBar(this, settings);
             bar.ApplyLook(glass, dark, screen);
             bar.Show();
             bar.Place(dpi);

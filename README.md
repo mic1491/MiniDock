@@ -11,6 +11,8 @@ Windows 10／11 的 macOS 風格 Dock 與頂部選單列。C# + WPF，無第三�
 
 ## Dock 操作
 - 控制中心：Wi‑Fi 與藍牙開關、深色模式、截圖、投影、音量、亮度（螢幕支援才顯示）、正在播放
+- 系統監測：CPU 與 RAM；點開有 GPU、溫度、硬碟健康度與空間、網速、最耗資源的程式，以及網路測速（按下才執行，使用 Cloudflare 測速伺服器，會消耗流量）
+- 在選單列上按右鍵，可以選擇右側要顯示哪些項目
 - 天氣：圖示與溫度，點開有逐時預報與日出日落；可輸入城市或使用目前位置（Open‑Meteo）
 - 點擊：啟動／切到前景／最小化；多個視窗時輪流切換
 - 資源回收筒按右鍵：清空
@@ -51,6 +53,7 @@ Windows 10／11 的 macOS 風格 Dock 與頂部選單列。C# + WPF，無第三�
 - `Tidy.cs`：一鍵整理桌面與復原
 - `Ghost.cs`：拖出 Dock 的圖示與消失動畫
 - `ControlCenter.cs`：控制中心與螢幕亮度
+- `SystemMonitor.cs`、`MonitorPanel.cs`：系統監測的資料與畫面、網路測速
 - `Widgets.cs`：日曆、時鐘、天氣、音樂
 - `InputMethod.cs`、`Audio.cs`、`Wireless.cs`：輸入法、音量、Wi‑Fi 與藍牙
 - `Media.cs`：照片輪播與影片

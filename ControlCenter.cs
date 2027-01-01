@@ -127,7 +127,7 @@ class ControlCenter : StackPanel
 
     Border Card(UIElement child, Thickness margin) => new() { Child = child, Background = card, CornerRadius = new(14), Padding = new(10, 7, 10, 7), Margin = margin };
 
-    static T Press<T>(T item, Action action) where T : FrameworkElement
+    public static T Press<T>(T item, Action action) where T : FrameworkElement
     {
         item.Cursor = Cursors.Hand;
         item.MouseLeftButtonDown += (_, e) => e.Handled = true;
@@ -175,7 +175,7 @@ static class Brightness
 {
     static int pending = -1;
 
-    public static int? Read() => Wmi(null) ?? Ddc(null);
+    public static int? Read() => Panel(null) ?? Ddc(null);
 
     /// <summary>拖動時只送出最新的值，不會排隊。</summary>
     public static void Set(int value)
@@ -184,21 +184,18 @@ static class Brightness
         Media.Background(() =>
         {
             int v;
-            do { v = Volatile.Read(ref pending); _ = Wmi(v) ?? Ddc(v); } while (Interlocked.CompareExchange(ref pending, -1, v) != v);
+            do { v = Volatile.Read(ref pending); _ = Panel(v) ?? Ddc(v); } while (Interlocked.CompareExchange(ref pending, -1, v) != v);
         });
     }
 
-    static int? Wmi(int? value)
+    static int? Panel(int? value)
     {
-        static object? Call(object target, string name, BindingFlags kind, params object[] args) => target.GetType().InvokeMember(name, kind, null, target, args);
         try
         {
-            var wmi = Marshal.BindToMoniker(@"winmgmts:root\wmi");
-            var found = (System.Collections.IEnumerable)Call(wmi, "ExecQuery", BindingFlags.InvokeMethod, "SELECT * FROM " + (value == null ? "WmiMonitorBrightness" : "WmiMonitorBrightnessMethods") + " WHERE Active=TRUE")!;
-            foreach (var monitor in found)
+            foreach (var monitor in Wmi.Query(@"root\wmi", "SELECT * FROM " + (value == null ? "WmiMonitorBrightness" : "WmiMonitorBrightnessMethods") + " WHERE Active=TRUE"))
             {
-                if (value is { } v) Call(monitor, "WmiSetBrightness", BindingFlags.InvokeMethod, 0, v);
-                return value ?? Convert.ToInt32(Call(monitor, "CurrentBrightness", BindingFlags.GetProperty));
+                if (value is { } v) Wmi.Call(monitor, "WmiSetBrightness", BindingFlags.InvokeMethod, 0, v);
+                return value ?? Convert.ToInt32(Wmi.Get(monitor, "CurrentBrightness"));
             }
         }
         catch { } // 桌上型電腦沒有這個功能

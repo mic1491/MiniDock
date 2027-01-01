@@ -20,6 +20,7 @@ class Settings
     public double Transparency { get; set; }             // 底板透明度，0 = 毛玻璃，1 = 只剩圖示
     public bool ReserveSpace { get; set; } = true;       // 保留 Dock 的空間；關閉則被視窗蓋到時自動隱藏
     public bool MenuBar { get; set; } = true;            // 頂部選單列
+    public List<string> HiddenItems { get; set; } = [];  // 選單列右側隱藏的項目
     public bool BoxesOn { get; set; }                    // 桌面格子
     public bool BoxesHideIcons { get; set; } = true;     // 有格子時隱藏原本的桌面圖示
     public double BoxTransparency { get; set; }          // 格子底色透明度，0～1
