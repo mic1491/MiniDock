@@ -43,7 +43,8 @@ class Boxes
         (this.settings, this.dock) = (settings, dock);
         (this.glass, this.dark, Screen, this.dpi) = (glass, dark, screen, dpi);
         AddKinds(Media.DesktopStacks(int.MaxValue).CountBy(f => f.Group));
-        foreach (var box in settings.Boxes) Open(box);
+        foreach (var box in settings.Boxes) if (box.Id != Drives.Group) Open(box); // 外接裝置等真的有插入才顯示
+        Drives.Changed();
         if (settings.BoxesHideIcons && Shell.DesktopIcons) Shell.ToggleDesktopIcons();
         Refresh();
     }
@@ -146,6 +147,39 @@ class Boxes
         menu.IsOpen = true;
     }
 
+    /// <summary>有外接裝置時才顯示這個格子；全部退出後收起來，但記住位置。使用者移除後不再自動出現。</summary>
+    void ShowDrives(List<(string Id, string Name)> drives)
+    {
+        var window = windows.Find(w => w.Box.Id == Drives.Group);
+        if (closed || drives.Count > 0 == (window != null)) return;
+        if (window != null) { windows.Remove(window); window.Close(); return; }
+        var box = settings.Boxes.Find(b => b.Id == Drives.Group);
+        if (box == null)
+        {
+            if (settings.BoxKinds.Contains(Drives.Group)) return;
+            box = new() { Id = Drives.Group, Width = Cell * 2 + Pad };
+            FindSpace(box);
+            settings.Boxes.Add(box);
+            settings.BoxKinds.Add(Drives.Group);
+            Save();
+        }
+        Open(box);
+        Refresh();
+    }
+
+    public bool DrivesOn
+    {
+        get => settings.Boxes.Any(b => b.Id == Drives.Group) || !settings.BoxKinds.Contains(Drives.Group);
+        set
+        {
+            ShowDrives([]);
+            settings.BoxKinds.Remove(Drives.Group);
+            if (!value) { settings.Boxes.RemoveAll(b => b.Id == Drives.Group); settings.BoxKinds.Add(Drives.Group); }
+            Save();
+            Refresh();
+        }
+    }
+
     public void AddFolder()
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "選擇要放在桌面上的資料夾" };
@@ -186,6 +220,11 @@ class Boxes
         Refresh();
     }
 
+    public static void Eject(AppEntry drive) => Media.Background(() =>
+    {
+        if (Drives.Eject(drive.Id) is { } reason) MessageBox.Show($"無法退出「{drive.Name}」。\n\n{reason}", "MiniDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+    });
+
     /// <summary>重新排列：清掉類型格子的位置，資料夾格子與小工具保留。</summary>
     public void Rearrange()
     {
@@ -210,13 +249,15 @@ class Boxes
             {
                 var ids = targets.Select(w => w.Box.Id).ToHashSet();
                 var items = Media.DesktopStacks(int.MaxValue);
+                var drives = Drives.List();
+                Application.Current?.Dispatcher.BeginInvoke(() => ShowDrives(drives));
                 var kinds = items.CountBy(f => f.Group).ToList();
                 if (kinds.Any(k => !known.Contains(k.Key))) Application.Current?.Dispatcher.BeginInvoke(() => { if (!closed) AddKinds(kinds).ForEach(Open); });
                 var stacks = items.ToLookup(f => ids.Contains(f.Group) ? f.Group : Media.Other, f => (f.Id, f.Name));
                 foreach (var window in targets)
                 {
                     if (closed) return;
-                    var files = window.IsFolder ? Media.Listing(window.Box.Id) : [.. stacks[window.Box.Id]];
+                    var files = window.Box.Id == Drives.Group ? drives : window.IsFolder ? Media.Listing(window.Box.Id) : [.. stacks[window.Box.Id]];
                     int total = files.Count;
                     if (total > Most) files = [.. files.Take(Most - 1), (window.IsFolder ? window.Box.Id : Desktop, $"還有 {total - Most + 1} 個⋯")];
                     window.Load(files, total, size);
@@ -263,6 +304,7 @@ class BoxWindow : Window
 
     public readonly Box Box;
     public readonly bool IsFolder, IsWidget, IsCard;
+    bool IsDrives => Box.Id == Drives.Group;
     readonly ScrollViewer body;
     TextBox? editor;
     DateTime month = DateTime.Today;
@@ -369,12 +411,14 @@ class BoxWindow : Window
         };
         DragOver += (_, e) =>
         {
-            e.Effects = !e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.None : e.AllowedEffects.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move : e.AllowedEffects & DragDropEffects.Copy;
+            e.Effects = !e.Data.GetDataPresent(DataFormats.FileDrop) || IsDrives && EntryAt(e) == null ? DragDropEffects.None : e.AllowedEffects.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move : e.AllowedEffects & DragDropEffects.Copy;
             e.Handled = true;
         };
         Drop += (_, e) =>
         {
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) Boxes.Receive(Box, IsFolder, files, e.AllowedEffects.HasFlag(DragDropEffects.Move));
+            if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
+            if (IsDrives) { if (EntryAt(e) is { } drive) Shell.Transfer(files, drive.Id, false); } // 放到磁碟圖示上：複製過去
+            else Boxes.Receive(Box, IsFolder, files, e.AllowedEffects.HasFlag(DragDropEffects.Move));
             e.Effects = DragDropEffects.None; // 由這裡搬移；回報「移動」的話，來源程式會自己再刪一次原檔
             e.Handled = true;
         };
@@ -384,9 +428,9 @@ class BoxWindow : Window
     }
 
     /// <summary>系統圖示，以及代表整個資料夾的「還有 N 個」，都不能搬動或刪除。</summary>
-    bool IsFile(AppEntry entry) => Path.IsPathRooted(entry.Id) && entry.Id != Box.Id && entry.Id != Boxes.Desktop;
+    bool IsFile(AppEntry entry) => !IsDrives && Path.IsPathRooted(entry.Id) && entry.Id != Box.Id && entry.Id != Boxes.Desktop;
 
-    static AppEntry? EntryAt(MouseEventArgs e) => (e.OriginalSource as FrameworkElement)?.DataContext as AppEntry;
+    static AppEntry? EntryAt(RoutedEventArgs e) => (e.OriginalSource as FrameworkElement)?.DataContext as AppEntry;
 
     /// <summary>每 2 秒呼叫：存下剛打的字；時鐘與月曆只在內容改變時重畫。</summary>
     public void Update()
@@ -465,6 +509,7 @@ class BoxWindow : Window
         if (EntryAt(e) is { } entry)
         {
             menu.Items.Add("開啟", () => Shell.Launch(entry.Id));
+            if (IsDrives) menu.Items.Add("退出", () => Boxes.Eject(entry));
             if (IsFile(entry))
             {
                 menu.Items.Add("在檔案總管中顯示", () => Shell.Launch("explorer.exe", $"/select,\"{entry.Id}\""));

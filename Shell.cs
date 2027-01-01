@@ -89,6 +89,7 @@ static class Shell
         RegisterShellHookWindow(hwnd);
         System.Windows.Interop.HwndSource.FromHwnd(hwnd)!.AddHook((nint h, int msg, nint w, nint l, ref bool handled) =>
         {
+            if (msg == 0x219) Drives.Changed(); // WM_DEVICECHANGE
             if (msg == message && w == 0x8006 && l != GetForegroundWindow()) flashed(l);
             return 0;
         });
