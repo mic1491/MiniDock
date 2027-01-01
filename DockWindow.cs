@@ -762,6 +762,7 @@ class DockWindow : Window
         entries.Add("桌面格子", ToggleBoxes, settings.BoxesOn);
         if (boxes is { } on)
         {
+            entries.Add("顯示外接裝置", () => on.DrivesOn = !on.DrivesOn, on.DrivesOn);
             entries.Add("新增資料夾格子⋯", on.AddFolder);
             foreach (var (id, name, _, _) in DeskWidgets.All) entries.Add($"新增{name}", () => on.AddWidget(id));
             entries.Add(new Separator());
