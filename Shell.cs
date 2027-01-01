@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -178,21 +179,47 @@ static class Shell
 
     static nint TrayPanel => FindWindow("TopLevelWindowForOverflowXamlIsland", null) is var h and not 0 ? h : FindWindow("NotifyIconOverflowWindow", null); // Win11／Win10
 
-    public static bool TrayPanelOpen => IsWindowVisible(TrayPanel);
+    static bool opening;
+    public static bool TrayPanelOpen => opening || IsWindowVisible(TrayPanel);
 
     /// <summary>叫出 Windows 自己的「隱藏的圖示」面板，再移到指定的右上角（像素）。</summary>
     public static async void OpenTrayPanel(int right, int top)
     {
-        ShowWindowAsync(FindWindow("Shell_TrayWnd", null), 8); // 工作列被隱藏時收不到按鍵；面板關閉後會再藏起來
+        opening = true; // 面板出現前，不要把工作列藏回去
+        nint bar = FindWindow("Shell_TrayWnd", null);
+        if (!IsWindowVisible(bar)) { Fade(bar, true); ShowWindowAsync(bar, 8); } // 工作列被隱藏時收不到按鍵；以全透明的狀態叫出，面板關閉後再藏起來
         await Task.Delay(120);
-        WinKey('B');                                           // 焦點移到「顯示隱藏的圖示」
-        await Task.Delay(120);
-        keybd_event(0x0D, 0, 0, 0);
-        keybd_event(0x0D, 0, 2, 0);
-        for (int i = 0; i < 20 && !TrayPanelOpen; i++) await Task.Delay(50);
+        WinKey('B'); // 展開自動隱藏的工作列，焦點移到「顯示隱藏的圖示」
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            // 工作列展開後按鈕才會出現，所以會重試；這時按 Enter 可能誤開「開始」；沒有隱藏的圖示時就什麼都不做
+            for (int i = 0; i < 15 && !await Task.Run(() => PressTrayButton(bar)); i++) await Task.Delay(100);
+        }
+        else
+        {
+            await Task.Delay(120);
+            keybd_event(0x0D, 0, 0, 0);
+            keybd_event(0x0D, 0, 2, 0);
+        }
+        for (int i = 0; i < 20 && !IsWindowVisible(TrayPanel); i++) await Task.Delay(50);
+        opening = false;
         if (!TrayPanelOpen) return;
         GetWindowRect(TrayPanel, out var r);
         SetWindowPos(TrayPanel, -1, right - (r.R - r.L), top, 0, 0, 0x11); // 只移動，不改大小與焦點
+    }
+
+    /// <summary>直接按 Win11 工作列上「顯示隱藏的圖示」。</summary>
+    static bool PressTrayButton(nint bar)
+    {
+        try
+        {
+            var button = AutomationElement.FromHandle(bar).FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ClassNameProperty, "SystemTray.NormalButton"),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemTrayIcon")));
+            (button?.GetCurrentPattern(InvokePattern.Pattern) as InvokePattern)?.Invoke();
+            return button != null;
+        }
+        catch { return false; } // 檔案總管正在重啟
     }
 
     // ───── 輸入法 ─────
@@ -313,14 +340,25 @@ static class Shell
     {
         nint bar = FindWindow("Shell_TrayWnd", null);
         if (!IsWindowVisible(bar)) return;
+        Fade(bar, true); // Windows 自己把它叫出來時（例如打開搜尋）也看不到
         TaskbarAutoHide = true; // 釋放它保留的螢幕空間
         ShowWindowAsync(bar, 0);
     }
 
     public static void ShowTaskbar(bool autoHide)
     {
-        ShowWindowAsync(FindWindow("Shell_TrayWnd", null), 5);
+        nint bar = FindWindow("Shell_TrayWnd", null);
+        Fade(bar, false);
+        ShowWindowAsync(bar, 5);
         TaskbarAutoHide = autoHide;
+    }
+
+    /// <summary>全透明，或還原成不透明。</summary>
+    static void Fade(nint bar, bool hide)
+    {
+        nint style = GetWindowLongPtr(bar, -20);
+        if (hide && (style & 0x80000) == 0) SetWindowLongPtr(bar, -20, style | 0x80000); // WS_EX_LAYERED
+        SetLayeredWindowAttributes(bar, 0, (byte)(hide ? 0 : 255), 2);
     }
 
     /// <summary>在主螢幕上緣（1）或下緣（3）保留空間，最大化的視窗就不會和它重疊。</summary>
@@ -562,6 +600,7 @@ static class Shell
     [DllImport("dwmapi")] static extern int DwmUpdateThumbnailProperties(nint id, ref THUMBNAIL properties);
     [DllImport("gdi32")] static extern bool DeleteObject(nint o);
     [DllImport("kernel32")] static extern nint OpenProcess(int access, bool inherit, int pid);
+    [DllImport("user32")] static extern bool SetLayeredWindowAttributes(nint h, int key, byte alpha, int flags);
     [DllImport("kernel32")] static extern bool CloseHandle(nint h);
     [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(nint p, int flags, StringBuilder name, ref int size);
     [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(nint p, ref int size, StringBuilder id);
