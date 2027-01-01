@@ -12,5 +12,5 @@ jobs:
         with: { dotnet-version: 10.0.x }
       - shell: pwsh
         run: |
-          dotnet build MiniDock.csproj -c Release -o out | Select-String "error"
-          .\shot.ps1 (Resolve-Path out\MiniDock.exe) new
+          dotnet build vp\vp.csproj -c Release -o vpout | Select-String "error CS"
+          .\vp.ps1
