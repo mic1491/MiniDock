@@ -106,7 +106,7 @@ static class Shell
 
     /// <summary>前景是否為全螢幕遊戲／影片：蓋滿主螢幕、沒有標題列，且不是桌面。</summary>
     public static bool IsFullscreen() =>
-        ActiveApp() is ({ } h and not 0, _) && (GetWindowLongPtr(h, -16) & 0xC00000) != 0xC00000 && Bounds(h).Contains(PrimaryMonitor().Screen);
+        ActiveApp() is ({ } h and not 0, _) && (GetWindowLongPtr(h, -16) & 0xC00000) != 0xC00000 && Bounds(h).Contains(DockScreen().Screen);
 
     /// <summary>使用中的程式；桌面為 (0, "")，工作列或 MiniDock 自己則為 null（沿用上一個）。</summary>
     public static (nint, string)? ActiveApp()
@@ -144,11 +144,73 @@ static class Shell
 
     // ───── 螢幕、滑鼠、工作列 ─────
 
-    public static (Rect Screen, Rect Work) PrimaryMonitor()
+    static string screen = "";
+    static nint monitor;
+    static long checkedAt;
+
+    /// <summary>選好的螢幕；沒有接上時暫時用主要螢幕，接回來 2 秒內會再找到。</summary>
+    public static nint DockMonitor
+    {
+        get
+        {
+            if (screen == "") return MonitorFromPoint(default, 1);
+            if (Environment.TickCount64 - checkedAt < 2000 && Info(monitor) != null) return monitor;
+            checkedAt = Environment.TickCount64;
+            var all = Monitors();
+            // 換了插孔時識別碼的後半會變，改用相同型號
+            return monitor = all.Find(m => m.Id == screen) is { Handle: not 0 } exact ? exact.Handle
+                : all.Find(m => m.Id.Split('#').ElementAtOrDefault(1) is { } model && model == screen.Split('#').ElementAtOrDefault(1)) is { Handle: not 0 } same ? same.Handle
+                : MonitorFromPoint(default, 1);
+        }
+    }
+
+    public static void UseScreen(string id) => (screen, checkedAt) = (id, -9999);
+
+    /// <summary>目前接著的螢幕。</summary>
+    public static List<(nint Handle, string Id, string Name)> Monitors()
+    {
+        var list = new List<(nint, string, string)>();
+        EnumDisplayMonitors(0, 0, (m, _, _, _) =>
+        {
+            if (Info(m) is not { } info) return true;
+            var device = new DISPLAYDEVICE { Size = Marshal.SizeOf<DISPLAYDEVICE>() };
+            var id = EnumDisplayDevices(info.Device, 0, ref device, 1) && device.Id != "" ? device.Id : info.Device;
+            var r = info.Monitor.ToRect();
+            list.Add((m, id, $"{r.Width} × {r.Height}{((info.Flags & 1) != 0 ? "（主要）" : "")}"));
+            return true;
+        }, 0);
+        return list;
+    }
+
+    static MONITORINFO? Info(nint monitor)
     {
         var info = new MONITORINFO { Size = Marshal.SizeOf<MONITORINFO>() };
-        GetMonitorInfo(MonitorFromPoint(default, 1), ref info);
-        return (info.Monitor.ToRect(), info.Work.ToRect());
+        return GetMonitorInfo(monitor, ref info) ? info : null;
+    }
+
+    /// <summary>Dock 所在螢幕的範圍（像素）與縮放比例。</summary>
+    public static (Rect Screen, Rect Work, double Dpi) DockScreen()
+    {
+        nint m = DockMonitor;
+        var info = Info(m) ?? default;
+        return (info.Monitor.ToRect(), info.Work.ToRect(), GetDpiForMonitor(m, 0, out int dpi, out _) == 0 ? dpi / 96.0 : 1);
+    }
+
+    /// <summary>把視窗放到 Dock 所在螢幕的指定位置（DIP）。WPF 會用視窗「目前」的縮放比例換算，
+    /// 所以先用像素移到目標螢幕，等它換成那台螢幕的比例後再設定。已經在定位時傳回 false。</summary>
+    public static bool Place(Window window, Rect r, double dpi)
+    {
+        nint hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        static bool Same(double a, double b) => Math.Abs(a - b) < 0.5;
+        if (hwnd != 0)
+        {
+            if (Same(window.Left, r.X) && Same(window.Top, r.Y) && Same(window.Width, r.Width) && Same(window.Height, r.Height)
+                && System.Windows.Media.VisualTreeHelper.GetDpi(window).DpiScaleX == dpi) return false;
+            SetWindowPos(hwnd, 0, (int)Math.Round(r.X * dpi), (int)Math.Round(r.Y * dpi), (int)Math.Round(r.Width * dpi), (int)Math.Round(r.Height * dpi), 0x14); // 不改順序與焦點
+        }
+        (window.Left, window.Top, window.Width, window.Height) = (r.X, r.Y, r.Width, r.Height);
+        if (hwnd == 0) window.SourceInitialized += (_, _) => Place(window, r, dpi);
+        return true;
     }
 
     public static Point Cursor() { GetCursorPos(out var p); return new(p.X, p.Y); }
@@ -387,6 +449,14 @@ static class Shell
 
     public static void HideTaskbar()
     {
+        // 其他螢幕的工作列只有和 Dock 在同一台時才藏，Dock 移走後還原
+        for (nint other = 0; (other = FindWindowEx(0, other, "Shell_SecondaryTrayWnd", null)) != 0;)
+        {
+            bool hide = MonitorFromWindow(other, 2) == DockMonitor;
+            if (hide == !IsWindowVisible(other)) continue;
+            Fade(other, hide);
+            ShowWindowAsync(other, hide ? 0 : 8);
+        }
         nint bar = FindWindow("Shell_TrayWnd", null);
         if (!IsWindowVisible(bar)) return;
         Fade(bar, true); // Windows 自己把它叫出來時（例如打開搜尋）也看不到
@@ -396,6 +466,7 @@ static class Shell
 
     public static void ShowTaskbar(bool autoHide)
     {
+        for (nint other = 0; (other = FindWindowEx(0, other, "Shell_SecondaryTrayWnd", null)) != 0;) { Fade(other, false); ShowWindowAsync(other, 8); }
         nint bar = FindWindow("Shell_TrayWnd", null);
         Fade(bar, false);
         ShowWindowAsync(bar, 5);
@@ -421,7 +492,7 @@ static class Shell
         {
             nint current = FindWindow("Shell_TrayWnd", null);
             if (current != 0 && current != taskbar) { (taskbar, placed) = (current, default); Bar(0, hwnd); } // 檔案總管重啟後要重新登記
-            var r = PrimaryMonitor().Screen;
+            var r = DockScreen().Screen;
             Rect Strip() => new(r.X, edge == 1 ? r.Y : r.Bottom - height, r.Width, height);
             r = Bar(2, hwnd, edge, Strip()); // 避開工作列
             r = Strip();
@@ -600,7 +671,18 @@ static class Shell
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)]
     struct RECT { public int L, T, R, B; public readonly Rect ToRect() => new(L, T, Math.Max(0, R - L), Math.Max(0, B - T)); }
-    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DISPLAYDEVICE
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Text;
+        public int Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id, Key;
+    }
+    delegate bool MonitorProc(nint monitor, nint dc, nint rect, nint data);
     [StructLayout(LayoutKind.Sequential)] struct APPBARDATA { public int Size; public nint Hwnd; public int Message, Edge; public RECT Rect; public nint Param; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)] struct THUMBNAIL { public int Flags; public RECT Target, Source; public byte Opacity; public int Visible, ClientOnly; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -679,6 +761,10 @@ static class Shell
     [DllImport("user32")] static extern bool PostMessage(nint h, int message, nint w, nint l);
     [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32")] static extern nint MonitorFromPoint(POINT p, int flags);
-    [DllImport("user32")] static extern bool GetMonitorInfo(nint m, ref MONITORINFO info);
+    [DllImport("user32")] static extern nint MonitorFromWindow(nint hwnd, int flags);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfo(nint m, ref MONITORINFO info);
+    [DllImport("user32")] static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc proc, nint data);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, int index, ref DISPLAYDEVICE info, int flags);
+    [DllImport("shcore")] static extern int GetDpiForMonitor(nint monitor, int type, out int x, out int y);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(int action, int param, StringBuilder value, int flags);
 }

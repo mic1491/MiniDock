@@ -30,7 +30,6 @@ class MenuBar : Window
     nint handle, target;                // target：目前操作中的視窗，0 = 桌面
     string targetId = "";
     Shell.AppBar space = null!;
-    Rect placed;
     double dpi = 1;
     string volumeKey = "", weatherKey = "-";
     int tick, nextDiskCheck;
@@ -107,9 +106,7 @@ class MenuBar : Window
         this.dpi = dpi;
         var r = space.Reserve(Math.Round(BarHeight * dpi));
         r.Scale(1 / dpi, 1 / dpi);
-        if (r == placed) return;
-        (Left, Top, Width, Height) = (r.X, r.Y, r.Width, r.Height);
-        placed = r;
+        Shell.Place(this, r, dpi);
     }
 
     public void Update(bool fullscreen)

@@ -15,6 +15,7 @@ class VideoWindow : Window
     const double Gap = 12, Near = 14, Smallest = 220;
 
     readonly Rect area;
+    readonly double dpi;
     readonly MediaElement video = new() { LoadedBehavior = MediaState.Manual, ScrubbingEnabled = true };
     readonly DockPanel bar = new() { Margin = new(8), VerticalAlignment = VerticalAlignment.Bottom };
     readonly Slider progress = new() { IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
@@ -25,9 +26,9 @@ class VideoWindow : Window
     Point grabbed;
     Rect before;
 
-    public VideoWindow(string path, TimeSpan start, Rect area, Action failed)
+    public VideoWindow(string path, TimeSpan start, Rect area, double dpi, Action failed)
     {
-        this.area = area;
+        (this.area, this.dpi) = (area, dpi);
         Title = "MiniDock Video";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -86,9 +87,8 @@ class VideoWindow : Window
     /// <summary>依影片比例決定大小，放在右下角。</summary>
     void Fit()
     {
-        Width = Math.Min(380, 320 * aspect);
-        Height = Width / aspect;
-        (Left, Top) = (area.Right - Width - Gap, area.Bottom - Height - Gap);
+        double w = Math.Min(380, 320 * aspect), h = w / aspect;
+        Shell.Place(this, new(area.Right - w - Gap, area.Bottom - h - Gap, w, h), dpi);
     }
 
     void Toggle()

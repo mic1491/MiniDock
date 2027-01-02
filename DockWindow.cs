@@ -61,7 +61,7 @@ class DockWindow : Window
     double size, zoom, slide = 1, left, right, dividerX = -1;
     double dpi = 1;
     (double Size, double Transparency) settled; // 滑桿放開後的值；拖曳途中不重做圖示，也不重排其他視窗
-    Rect screen, placed;                // 主螢幕與本視窗的位置（DIP）
+    Rect screen;                        // 所在螢幕的範圍（DIP）
     Point mouse, press;
     Item? hover, pressed, dragged;
     Ghost? ghost;                       // 拖出 Dock 時跟著游標的圖示
@@ -79,6 +79,7 @@ class DockWindow : Window
         Topmost = AllowDrop = true;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
 
+        Shell.UseScreen(settings.Screen);
         settled = (size = BaseSize, settings.Transparency);
         settings.Pins ??= Shell.DefaultPins();
         if (!settings.AppsPinned) AddPins(1, Shell.Launcher);
@@ -140,8 +141,7 @@ class DockWindow : Window
 
     void Place()
     {
-        dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var (full, work) = Shell.PrimaryMonitor();
+        (var full, var work, dpi) = Shell.DockScreen();
         double bottom = work.Bottom;
         if (settings.ReserveSpace) bottom = space.Reserve(Math.Round((settled.Size + Pad * 2 + 4 + Bottom * 2) * dpi)).Bottom;
         else space.Release();
@@ -150,10 +150,7 @@ class DockWindow : Window
         bar?.Place(dpi);
         double height = (items.Any(i => PreviewPath(i) != null) ? 410 : 230) + Math.Max(0, settled.Size - 54) * Zoom; // 有照片或影片才預留大預覽的空間
         var place = new Rect(full.Left, bottom / dpi - height, full.Width, height);
-        if (place == placed) return;
-        placed = place;
-        (Left, Top, Width, Height) = (place.X, place.Y, place.Width, place.Height);
-        Wake();
+        if (Shell.Place(this, place, dpi)) Wake();
     }
 
     void UpdateLook()
@@ -166,7 +163,7 @@ class DockWindow : Window
             Wake();
         }
         var wallpaper = Shell.Wallpaper();
-        var key = $"{wallpaper}|{(File.Exists(wallpaper) ? File.GetLastWriteTimeUtc(wallpaper) : default)}|{Shell.DarkMode}|{screen.Size}|{dpi}";
+        var key = $"{wallpaper}|{(File.Exists(wallpaper) ? File.GetLastWriteTimeUtc(wallpaper) : default)}|{Shell.DarkMode}|{screen}|{dpi}";
         if (key == lookKey) return;
         lookKey = key;
         dark = Shell.DarkMode;
@@ -416,10 +413,10 @@ class DockWindow : Window
         var start = playing == item && player != null ? player.Position : TimeSpan.Zero;
         StopVideo();
         floating?.Close();
-        var area = Shell.PrimaryMonitor().Work;
+        var area = Shell.DockScreen().Work;
         area.Scale(1 / dpi, 1 / dpi);
         area.Height = Math.Max(0, Math.Min(area.Bottom, Top + PlateTop) - area.Top); // 不蓋住 Dock
-        floating = new(item.Id, start, area, () => Shell.Launch(item.Id));
+        floating = new(item.Id, start, area, dpi, () => Shell.Launch(item.Id));
         floating.Closed += (sender, _) => { if (floating == sender) floating = null; };
         floating.Show();
     }
@@ -851,12 +848,29 @@ class DockWindow : Window
         if (!settings.BoxesOn) { boxes?.Close(); boxes = null; }
     }
 
+    void UseScreen(string id)
+    {
+        settings.Screen = id;
+        settings.Save();
+        Shell.UseScreen(id);
+        launcher?.Close();
+        CloseWindowPreview();
+        Place();
+        UpdateLook();
+    }
+
     /// <summary>Dock 右鍵選單與頂部系統選單共用。</summary>
     public void AddSettings(ItemCollection entries)
     {
         entries.AddSlider("大小", 36, 88, BaseSize, value => { settings.DockSize = value; Wake(); });
         entries.AddSlider("透明度", 0, 1, settings.Transparency, value => { settings.Transparency = value; Wake(); });
         entries.Add("視窗不擋住 Dock", () => { settings.ReserveSpace = !settings.ReserveSpace; settings.Save(); }, settings.ReserveSpace);
+        var monitors = Shell.Monitors();
+        if (monitors.Count > 1 || settings.Screen != "")
+        {
+            entries.Add("跟隨主要螢幕", () => UseScreen(""), settings.Screen == "");
+            foreach (var (handle, id, name) in monitors) entries.Add("顯示在 " + name, () => UseScreen(id), settings.Screen != "" && handle == Shell.DockMonitor);
+        }
         entries.Add("點圖示時列出視窗", () => { settings.PickWindow = !settings.PickWindow; settings.Save(); }, settings.PickWindow);
         entries.Add("減少動態效果", () =>
         {

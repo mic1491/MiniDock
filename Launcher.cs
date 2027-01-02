@@ -41,8 +41,7 @@ class Launcher : Window
         Foreground = dark ? Brushes.White : new SolidColorBrush(Color.FromRgb(25, 25, 28));
         Width = Math.Min(folder ? 470 : 760, screen.Width - 40);
         Height = Math.Min(folder ? 430 : 560, dock.Top - screen.Top - 90);
-        Left = Math.Clamp(center - Width / 2, screen.Left + 8, screen.Right - Width - 8);
-        Top = dock.Top - Height - 50; // 留空間給放大的圖示
+        Shell.Place(this, new(Math.Clamp(center - Width / 2, screen.Left + 8, screen.Right - Width - 8), dock.Top - Height - 50, Width, Height), dpi); // 留空間給放大的圖示
 
         var root = (Grid)System.Windows.Markup.XamlReader.Parse("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
