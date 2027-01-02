@@ -19,6 +19,7 @@ static class BasicTests
             ("Desktop tidy reserves unused names", TidyNames),
             ("Desktop tidy moves a file and refuses to overwrite", TidyMove),
             ("Settings preserve pins and Unicode text", SettingsRoundTrip),
+            ("Backup moves user folders and rejects other files", BackupRoundTrip),
             ("Older settings retain defaults for omitted fields", SettingsDefaults),
         ];
 
@@ -51,6 +52,25 @@ static class BasicTests
         Equal(Media.Programs, Media.KindOf(new FileInfo("App.LNK")));
         Equal(Media.Other, Media.KindOf(new FileInfo("README")));
         Equal("資料夾", Media.KindOf(new DirectoryInfo("folder.jpg")));
+    }
+
+    static void BackupRoundTrip()
+    {
+        var settings = new Settings { Pins = [@"C:\Users\matt\Desktop\報告.pdf", @"C:\Users\matthew\a.exe", "minidock:apps"] };
+        settings.Boxes.Add(new Box { Id = "note", Text = "買牛奶\n\"引號\"" });
+        var text = Backup.Pack(settings, @"C:\Users\Matt");
+        Equal(false, text.Contains(@"Users\\matt\\", StringComparison.OrdinalIgnoreCase));
+        var loaded = Backup.Unpack(text, @"D:\使用者\波比");
+        Equal(@"D:\使用者\波比\Desktop\報告.pdf", loaded.Pins![0]);
+        Equal(@"C:\Users\matthew\a.exe", loaded.Pins[1]);
+        Equal("買牛奶\n\"引號\"", loaded.Boxes[0].Text);
+        foreach (var bad in new[] { "", "{}", "[]", "null", "hello", "{\"Pins\":[],\"Boxes\":null}" })
+        {
+            bool rejected = false;
+            try { Backup.Unpack(bad, @"C:\Users\Matt"); }
+            catch (Exception e) when (e is JsonException or InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        }
     }
 
     static void SlideshowOrder() => InTempFolder(folder =>

@@ -48,8 +48,11 @@ class Settings
         catch { return new(); }
     }
 
+    public static bool Locked; // 已經匯入新設定，等待重新啟動
+
     public void Save()
     {
+        if (Locked) return;
         try
         {
             Directory.CreateDirectory(Folder);

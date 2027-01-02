@@ -886,6 +886,7 @@ class DockWindow : Window
             hotkey.Set(settings.LauncherKey);
             if (settings.LauncherKey != "" && !hotkey.Works) MessageBox.Show($"{settings.LauncherKey} 已被其他程式使用，請換一組。", "MiniDock");
         });
+        entries.Add("備份與還原⋯", () => { boxes?.Refresh(); Backup.Show(settings); }); // 先存下剛打的便利貼
         entries.Add("自動檢查更新", () => { settings.AutoUpdate = !settings.AutoUpdate; settings.Save(); }, settings.AutoUpdate);
         entries.Add($"檢查更新（目前 v{Updater.Current}）", () => Updater.Check(settings, true));
         entries.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);
