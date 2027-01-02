@@ -101,6 +101,7 @@ $p.Refresh(); "[數字] 使用後：工作集 $([int]($p.WorkingSet64 / 1MB)) MB
 
 # 從右鍵選單結束：程式正常關閉，工作列要回來
 [U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '右鍵選單'
+$null = Press '更多設定  ›'; Start-Sleep -m 700; Shot '更多設定'
 Check '按下減少動態效果' (Press '減少動態效果'); Start-Sleep -m 500
 Check '設定有存檔' ((Get-Content "$dock\settings.json" -Raw | ConvertFrom-Json).ReduceMotion)
 [U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '減少動態效果'
@@ -108,6 +109,7 @@ Check '設定有存檔' ((Get-Content "$dock\settings.json" -Raw | ConvertFrom-J
 # 換回匯入前的設定：備份目前的、套用、自動重新啟動
 $old = Get-Content "$dock\settings.json" -Raw | ConvertFrom-Json; $old.LauncherKey = 'Ctrl+Alt+K'; $old.ReduceMotion = $false
 $old | ConvertTo-Json -Depth 9 | Set-Content "$dock\settings-before-import.json"
+$null = Press '更多設定  ›'; Start-Sleep -m 700; Shot '更多設定'
 Check '打開備份與還原' (Press '備份與還原⋯'); Start-Sleep 1; Shot '備份與還原'
 $button = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition $auto::ProcessIdProperty, $p.Id)) | Where-Object { $_.Current.Name -like '換回匯入前的設定*' } | Select-Object -First 1
 if ($button) { $r = $button.Current.BoundingRectangle; [U]::Click($r.X + $r.Width / 2, $r.Y + $r.Height / 2, $false) }

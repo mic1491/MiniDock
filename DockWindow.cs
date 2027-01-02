@@ -871,27 +871,28 @@ class DockWindow : Window
             entries.Add("跟隨主要螢幕", () => UseScreen(""), settings.Screen == "");
             foreach (var (handle, id, name) in monitors) entries.Add("顯示在 " + name, () => UseScreen(id), settings.Screen != "" && handle == Shell.DockMonitor);
         }
-        entries.Add("點圖示時列出視窗", () => { settings.PickWindow = !settings.PickWindow; settings.Save(); }, settings.PickWindow);
-        entries.Add("減少動態效果", () =>
+        var more = entries.Add("更多設定  ›", () => { }).Items;
+        more.Add("點圖示時列出視窗", () => { settings.PickWindow = !settings.PickWindow; settings.Save(); }, settings.PickWindow);
+        more.Add("減少動態效果", () =>
         {
             settings.ReduceMotion = !settings.ReduceMotion;
             settings.Save();
             foreach (var item in items) (item.Tile, item.BounceTime) = (null, -1); // 圖示大小改變，重新產生
             Wake();
         }, settings.ReduceMotion);
-        entries.Add($"啟動台快速鍵（{(settings.LauncherKey == "" ? "停用" : settings.LauncherKey + (hotkey.Works ? "" : "，已被其他程式使用"))}）⋯", () =>
+        more.Add($"啟動台快速鍵（{(settings.LauncherKey == "" ? "停用" : settings.LauncherKey + (hotkey.Works ? "" : "，已被其他程式使用"))}）⋯", () =>
         {
             settings.LauncherKey = hotkey.Ask() ?? settings.LauncherKey;
             settings.Save();
             hotkey.Set(settings.LauncherKey);
             if (settings.LauncherKey != "" && !hotkey.Works) MessageBox.Show($"{settings.LauncherKey} 已被其他程式使用，請換一組。", "MiniDock");
         });
-        entries.Add("備份與還原⋯", () => { boxes?.Refresh(); Backup.Show(settings); }); // 先存下剛打的便利貼
-        entries.Add("自動檢查更新", () => { settings.AutoUpdate = !settings.AutoUpdate; settings.Save(); }, settings.AutoUpdate);
+        more.Add("備份與還原⋯", () => { boxes?.Refresh(); Backup.Show(settings); }); // 先存下剛打的便利貼
+        more.Add("自動檢查更新", () => { settings.AutoUpdate = !settings.AutoUpdate; settings.Save(); }, settings.AutoUpdate);
+        more.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);
+        if (bar != null) more.Add("選單列要顯示的項目⋯", () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => bar?.ChooseItems()));
+        more.Add("隱藏 Windows 工作列", ToggleTaskbar, settings.HideTaskbar);
         entries.Add($"檢查更新（目前 v{Updater.Current}）", () => Updater.Check(settings, true));
-        entries.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);
-        if (bar != null) entries.Add("選單列要顯示的項目⋯", () => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => bar?.ChooseItems()));
-        entries.Add("隱藏 Windows 工作列", ToggleTaskbar, settings.HideTaskbar);
         entries.Add("開機時啟動", () => Shell.RunAtStartup = !Shell.RunAtStartup, Shell.RunAtStartup);
         entries.Add("結束 MiniDock", Close);
     }

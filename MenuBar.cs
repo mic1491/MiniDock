@@ -479,10 +479,11 @@ static class Menus
                 <ContentPresenter x:Name="Text" ContentSource="Header" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" />
                 <Popup x:Name="PART_Popup" Placement="Bottom" HorizontalOffset="-12" AllowsTransparency="True" Focusable="False"
                        IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
-                  <Border Style="{StaticResource Panel}"><ItemsPresenter /></Border>
+                  <Border Style="{StaticResource Panel}"><ScrollViewer VerticalScrollBarVisibility="Hidden" Focusable="False"><ItemsPresenter /></ScrollViewer></Border>
                 </Popup>
               </Grid>
               <ControlTemplate.Triggers>
+                <Trigger Property="Role" Value="SubmenuHeader"><Setter TargetName="PART_Popup" Property="Placement" Value="Right" /></Trigger>
                 <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.35" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Text" Property="Opacity" Value="0.5" /></Trigger>
               </ControlTemplate.Triggers>
@@ -504,7 +505,7 @@ static class Menus
             <Setter Property="HasDropShadow" Value="True" /><Setter Property="FontSize" Value="13" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Microsoft JhengHei UI" />
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
-              <Border Style="{StaticResource Panel}"><ItemsPresenter /></Border>
+              <Border Style="{StaticResource Panel}"><ScrollViewer VerticalScrollBarVisibility="Hidden" Focusable="False"><ItemsPresenter /></ScrollViewer></Border>
             </ControlTemplate></Setter.Value></Setter>
           </Style>
         </ResourceDictionary>
