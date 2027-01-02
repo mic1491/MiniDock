@@ -184,7 +184,7 @@ static class Brightness
         Media.Background(() =>
         {
             int v;
-            do { v = Volatile.Read(ref pending); _ = Panel(v) ?? Ddc(v); } while (Interlocked.CompareExchange(ref pending, -1, v) != v);
+            do { v = Volatile.Read(ref pending); _ = Ddc(v) ?? Panel(v); } while (Interlocked.CompareExchange(ref pending, -1, v) != v);
         });
     }
 
@@ -207,7 +207,7 @@ static class Brightness
         var monitors = new Monitor[1];
         try
         {
-            nint screen = MonitorFromPoint(0, 1);
+            nint screen = Shell.DockMonitor;
             if (!GetNumberOfPhysicalMonitorsFromHMONITOR(screen, out int count) || count < 1) return null;
             monitors = new Monitor[count];
             if (!GetPhysicalMonitorsFromHMONITOR(screen, count, monitors)) return null;
@@ -225,7 +225,6 @@ static class Brightness
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
     struct Monitor { public nint Handle; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Name; }
 
-    [DllImport("user32")] static extern nint MonitorFromPoint(long point, int flags);
     [DllImport("dxva2")] static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(nint screen, out int count);
     [DllImport("dxva2")] static extern bool GetPhysicalMonitorsFromHMONITOR(nint screen, int count, [Out] Monitor[] monitors);
     [DllImport("dxva2")] static extern bool DestroyPhysicalMonitors(int count, Monitor[] monitors);

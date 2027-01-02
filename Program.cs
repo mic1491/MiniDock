@@ -23,6 +23,9 @@ class Settings
     public bool PickWindow { get; set; }                 // 點有多個視窗的圖示時，先列出視窗
     public bool ReduceMotion { get; set; }               // 不放大、不彈跳、沒有動畫
     public string WinOptSuite { get; set; } = "";        // WinOptSuite.exe 的位置
+    public string Screen { get; set; } = "";             // Dock 所在螢幕，空字串 = 跟隨主要螢幕
+    public string BoxScreen { get; set; } = "";          // 目前的格子位置屬於哪種螢幕大小
+    public Dictionary<string, Dictionary<string, double[]>> BoxPlaces { get; set; } = []; // 其他螢幕大小的格子位置
     public bool MenuBar { get; set; } = true;            // 頂部選單列
     public List<string> HiddenItems { get; set; } = [];  // 選單列右側隱藏的項目
     public bool BoxesOn { get; set; }                    // 桌面格子

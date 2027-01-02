@@ -11,7 +11,7 @@ class Ghost : Window
     const double Area = 200, Duration = 0.45;
 
     readonly BitmapSource? tile;
-    readonly double size;
+    readonly double size, dpi;
     readonly FormattedText? label;
     readonly bool dark;
     TimeSpan start;
@@ -19,7 +19,7 @@ class Ghost : Window
 
     public Ghost(BitmapSource? tile, double size, bool removable, bool dark, double dpi)
     {
-        (this.tile, this.size, this.dark) = (tile, size, dark);
+        (this.tile, this.size, this.dark, this.dpi) = (tile, size, dark, dpi);
         if (removable) label = Look.Text("移除", 13, dark ? Brushes.White : Brushes.Black, dpi);
         Title = "MiniDock Ghost";
         WindowStyle = WindowStyle.None;
@@ -35,8 +35,9 @@ class Ghost : Window
 
     public void MoveTo(double x, double y)
     {
-        (Left, Top) = (x - Area / 2, y - Area / 2);
-        if (!IsVisible) Show();
+        if (IsVisible) { (Left, Top) = (x - Area / 2, y - Area / 2); return; }
+        Shell.Place(this, new(x - Area / 2, y - Area / 2, Area, Area), dpi);
+        Show();
     }
 
     public void Poof()

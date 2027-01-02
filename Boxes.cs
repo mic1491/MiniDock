@@ -33,7 +33,7 @@ class Boxes
     BitmapSource? glass;
     bool dark, busy, lifted;
     volatile bool closed;
-    double dpi = 1;
+    public double Dpi { get; private set; } = 1;
 
     public Rect Screen { get; private set; }
     public static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -41,7 +41,8 @@ class Boxes
     public Boxes(Settings settings, nint dock, BitmapSource? glass, bool dark, Rect screen, double dpi)
     {
         (this.settings, this.dock) = (settings, dock);
-        (this.glass, this.dark, Screen, this.dpi) = (glass, dark, screen, dpi);
+        (this.glass, this.dark, Screen, Dpi) = (glass, dark, screen, dpi);
+        Adapt();
         AddKinds(Media.DesktopStacks(int.MaxValue).CountBy(f => f.Group));
         foreach (var box in settings.Boxes) if (box.Id != Drives.Group) Open(box); // 外接裝置等真的有插入才顯示
         Drives.Changed();
@@ -84,17 +85,20 @@ class Boxes
     }
 
     /// <summary>從右上角往下找第一個空位，滿了就往左一欄。</summary>
-    void FindSpace(Box box)
+    void FindSpace(Box box, List<Box>? others = null)
     {
         for (double x = Screen.Width - box.Width - 16; x >= 0; x -= box.Width + 16)
             for (double y = 48; y + box.Height <= Screen.Height - 110; y += 2)
-                if (!settings.Boxes.Any(b => x < b.X + b.Width + 14 && b.X < x + box.Width + 14 && y < b.Y + b.Height + 14 && b.Y < y + box.Height + 14))
+                if (!Touches(box, x, y, others ?? settings.Boxes, 14))
                 {
                     (box.X, box.Y) = (x, y);
                     return;
                 }
         (box.X, box.Y) = (16, 48);
     }
+
+    static bool Touches(Box box, double x, double y, List<Box> others, double gap) =>
+        others.Any(b => x < b.X + b.Width + gap && b.X < x + box.Width + gap && y < b.Y + b.Height + gap && b.Y < y + box.Height + gap);
 
     void Open(Box box)
     {
@@ -107,13 +111,40 @@ class Boxes
 
     public void ApplyLook(BitmapSource? glass, bool dark, Rect screen, double dpi)
     {
-        (this.glass, this.dark, Screen) = (glass, dark, screen);
+        bool rescaled = dpi != Dpi;
+        (this.glass, this.dark, Screen, Dpi) = (glass, dark, screen, dpi);
+        Adapt();
         foreach (var window in windows)
         {
-            if (dpi != this.dpi) window.Reload = true;
+            window.Reload |= rescaled;
             window.ApplyLook(glass, dark);
         }
-        this.dpi = dpi;
+    }
+
+    /// <summary>每種螢幕大小各記一份格子位置。第一次用到的大小保持靠左或靠右的距離，放不下或重疊的另外找空位。</summary>
+    void Adapt()
+    {
+        var size = $"{Screen.Width:0}x{Screen.Height:0}";
+        if (size == settings.BoxScreen) return;
+        if (settings.BoxScreen.Split('x') is [var w, _])
+        {
+            double width = double.Parse(w);
+            settings.BoxPlaces[settings.BoxScreen] = settings.Boxes.ToDictionary(b => b.Id, b => new[] { b.X, b.Y });
+            var saved = settings.BoxPlaces.GetValueOrDefault(size);
+            var placed = new List<Box>();
+            foreach (var b in settings.Boxes)
+            {
+                if (saved?.GetValueOrDefault(b.Id) is [var x, var y]) (b.X, b.Y) = (x, y);
+                else
+                {
+                    if (b.X + b.Width / 2 > width / 2) b.X += Screen.Width - width;
+                    if (b.X < 0 || b.X + b.Width > Screen.Width || b.Y + b.Height > Screen.Height - 110 || Touches(b, b.X, b.Y, placed, 0)) FindSpace(b, placed);
+                }
+                placed.Add(b);
+            }
+        }
+        settings.BoxScreen = size;
+        settings.Save();
     }
 
     /// <summary>按 Win+D 顯示桌面時，Windows 會把桌面疊到所有視窗上面，這時要把格子提上來；切回程式後放回最底層。</summary>
@@ -242,7 +273,7 @@ class Boxes
         busy = true;
         var targets = windows.Where(w => !w.IsWidget).ToList();
         var known = settings.BoxKinds.ToHashSet();
-        int size = (int)(48 * dpi / (1 - 2 * Look.Margin));
+        int size = (int)(48 * Dpi / (1 - 2 * Look.Margin));
         Media.Background(() =>
         {
             try
@@ -468,8 +499,8 @@ class BoxWindow : Window
     void Place(bool save)
     {
         var s = owner.Screen;
-        (Width, Height) = (Math.Min(Box.Width, s.Width), Box.Folded ? 34 : Math.Min(Box.Height, s.Height));
-        (Left, Top) = (s.X + Math.Clamp(Box.X, 0, s.Width - Width), s.Y + Math.Clamp(Box.Y, 0, s.Height - Height));
+        double w = Math.Min(Box.Width, s.Width), h = Box.Folded ? 34 : Math.Min(Box.Height, s.Height);
+        Shell.Place(this, new(s.X + Math.Clamp(Box.X, 0, s.Width - w), s.Y + Math.Clamp(Box.Y, 0, s.Height - h), w, h), owner.Dpi);
         glassBorder.Background = Look.GlassBrush(glass, s, new(Left, Top, Width, Height));
         if (save) owner.Save();
     }

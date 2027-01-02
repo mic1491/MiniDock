@@ -31,8 +31,7 @@ class WindowPreview : Window
         Background = new SolidColorBrush(dark ? Color.FromRgb(38, 38, 42) : Color.FromRgb(246, 246, 248));
         Width = shown.Count * CellWidth;
         Height = Head + ImageHeight + Pad;
-        Left = Math.Clamp(center - Width / 2, screen.Left + 8, Math.Max(screen.Left + 8, screen.Right - Width - 8));
-        Top = bottom - Height;
+        Shell.Place(this, new(Math.Clamp(center - Width / 2, screen.Left + 8, Math.Max(screen.Left + 8, screen.Right - Width - 8)), bottom - Height, Width, Height), dpi);
 
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var hwnd in shown)
