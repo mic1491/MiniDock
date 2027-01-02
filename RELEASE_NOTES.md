@@ -6,8 +6,6 @@ MiniDock v24（測試版）：Windows 10／11 的 macOS 風格 Dock 與頂部選
 - 桌面格子的位置依螢幕大小分開記住
 - 控制中心的亮度改為調整 Dock 所在的螢幕
 
-插拔與兩台螢幕不同縮放比例，還沒有在實機上測過。
-
 ## 下載
 - MiniDock-windows-x64.zip（約 62 MB）：解壓縮後執行 MiniDock.exe
 - MiniDock-small-needs-dotnet10.zip（約 6.5 MB）：要先安裝 .NET 10 Desktop Runtime x64
