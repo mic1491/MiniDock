@@ -101,9 +101,27 @@ $p.Refresh(); "[數字] 使用後：工作集 $([int]($p.WorkingSet64 / 1MB)) MB
 
 # 從右鍵選單結束：程式正常關閉，工作列要回來
 [U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '右鍵選單'
+$null = Press '更多設定  ›'; Start-Sleep -m 700; Shot '更多設定'
 Check '按下減少動態效果' (Press '減少動態效果'); Start-Sleep -m 500
 Check '設定有存檔' ((Get-Content "$dock\settings.json" -Raw | ConvertFrom-Json).ReduceMotion)
 [U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '減少動態效果'
+
+# 換回匯入前的設定：備份目前的、套用、自動重新啟動
+$old = Get-Content "$dock\settings.json" -Raw | ConvertFrom-Json; $old.LauncherKey = 'Ctrl+Alt+K'; $old.ReduceMotion = $false
+$old | ConvertTo-Json -Depth 9 | Set-Content "$dock\settings-before-import.json"
+$null = Press '更多設定  ›'; Start-Sleep -m 700; Shot '更多設定'
+Check '打開備份與還原' (Press '備份與還原⋯'); Start-Sleep 1; Shot '備份與還原'
+$button = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition $auto::ProcessIdProperty, $p.Id)) | Where-Object { $_.Current.Name -like '換回匯入前的設定*' } | Select-Object -First 1
+if ($button) { $r = $button.Current.BoundingRectangle; [U]::Click($r.X + $r.Width / 2, $r.Y + $r.Height / 2, $false) }
+Start-Sleep 1; Shot '確認匯入'
+Check '確認匯入' (Press 'Yes')
+Check '匯入後舊的結束' ($p.WaitForExit(10000) -and $p.ExitCode -eq 0)
+$null = Until { $script:p = Get-Process MiniDock -ea 0 | Select-Object -First 1; $p -and [U]::Windows($p.Id) -contains 'MiniDock' } 15
+$null = $p.Handle; Start-Sleep 4
+$now = Get-Content "$dock\settings.json" -Raw | ConvertFrom-Json
+Check '匯入的設定已套用' ($now.LauncherKey -eq 'Ctrl+Alt+K' -and !$now.ReduceMotion)
+Check '原本的設定有備份' ((Get-Content "$dock\settings-before-import.json" -Raw | ConvertFrom-Json).ReduceMotion)
+[U]::Click($icon[0], $icon[1], $true); Start-Sleep -m 700; Shot '匯入後'
 Check '按下結束' (Press '結束 MiniDock')
 Check '正常結束' ($p.WaitForExit(10000) -and $p.ExitCode -eq 0) "結束代碼 $($p.ExitCode)"
 Check '還原工作列' (Until { [U]::Shown('Shell_TrayWnd') })
