@@ -53,6 +53,7 @@ class DockWindow : Window
     bool dropping;                      // 有檔案正拖在 Dock 上方
     Item? dropTarget;
     Shell.AppBar space = null!;
+    Hotkey hotkey = null!;
     BitmapSource? glass;
     string lookKey = "";
     bool dark, animating, inside, hidden, covered, menuOpen;
@@ -94,6 +95,8 @@ class DockWindow : Window
             Shell.MakeOverlay(handle);
             space = new(handle, 3);
             Shell.WatchFlash(handle, Flashed);
+            hotkey = new(handle, () => { closed = default; ToggleLauncher(Shell.Launcher, screen.Left + screen.Width / 2); }); // 沒有「點 Dock 時已先關閉」的問題，不必等 0.4 秒
+            hotkey.Set(settings.LauncherKey);
             Tick();
             timer.Start();
         };
@@ -104,6 +107,8 @@ class DockWindow : Window
     void AddPins(int at, params string[] ids) =>
         settings.Pins!.InsertRange(Math.Min(at, settings.Pins.Count), ids.Except(settings.Pins).ToList());
 
+    /// <summary>滑鼠移上去時的放大倍率。</summary>
+    double Magnify => settings.ReduceMotion ? 1 : Zoom;
     double BaseSize => Math.Clamp(settings.DockSize, 36, 88);
     double PlateHeight => size + Pad * 2 + 4;
     double PlateTop => Height - Bottom - PlateHeight;
@@ -199,7 +204,13 @@ class DockWindow : Window
     void Flashed(nint hwnd)
     {
         if (items.Find(i => i.Windows.Contains(hwnd)) is not { Alert: false } item) return;
-        (item.Alert, item.BounceTime) = (true, 0);
+        item.Alert = true;
+        Jump(item);
+    }
+
+    void Jump(Item item)
+    {
+        if (!settings.ReduceMotion) item.BounceTime = 0;
         Wake();
     }
 
@@ -252,6 +263,7 @@ class DockWindow : Window
         bool moving = false;
         double Ease(double value, double target, double speed)
         {
+            if (settings.ReduceMotion) return target;
             value += (target - value) * (1 - Math.Exp(-speed * dt));
             if (Math.Abs(target - value) < 0.002) return target;
             moving = true;
@@ -311,7 +323,7 @@ class DockWindow : Window
             double flatSlot = Lead(i) + (size + Gap) * item.Show;
             double distance = Math.Abs(mouse.X - (baseLeft + flat + Lead(i) + (size + Gap) * item.Show / 2)) / (size * Reach);
             double wave = distance < 1 ? (1 + Math.Cos(Math.PI * distance)) / 2 : 0;
-            item.Size = size * (1 + (Zoom - 1) * wave * zoom) * item.Show;
+            item.Size = size * (1 + (Magnify - 1) * wave * zoom) * item.Show;
             double slot = Lead(i) + item.Size + Gap * item.Show;
             item.X = x + Lead(i) + (slot - Lead(i)) / 2;
             if (focus >= flat) anchor = x + (flatSlot > 0 ? Math.Min(1, (focus - flat) / flatSlot) : 0) * slot;
@@ -329,11 +341,11 @@ class DockWindow : Window
     Point ToLocal(Point pixel) => new(pixel.X / dpi - Left, pixel.Y / dpi - Top);
 
     bool PlateContains(Point p) => !hidden && p.X >= left && p.X <= right && p.Y <= Height
-        && p.Y >= (zoom > 0.3 ? IconBottom - size * Zoom : PlateTop);
+        && p.Y >= (zoom > 0.3 ? Math.Min(PlateTop, IconBottom - size * Magnify) : PlateTop);
 
     // ───── 照片與影片 ─────
 
-    BitmapSource MakeTile(string id, string name) => Look.TileFor(id, name, (int)(BaseSize * Zoom * dpi / (1 - 2 * Look.Margin)));
+    BitmapSource MakeTile(string id, string name) => Look.TileFor(id, name, (int)(BaseSize * Magnify * dpi / (1 - 2 * Look.Margin)));
 
     void NextPhoto(Item item)
     {
@@ -553,7 +565,7 @@ class DockWindow : Window
             if (DraggedOut && item.Pinned) // 拖出 Dock = 取消釘選
             {
                 UpdateGhost();
-                ghost!.Poof();
+                if (settings.ReduceMotion) ghost!.Close(); else ghost!.Poof();
                 ghost = null;
                 item.Show = 0;
                 SetPinned(item, false);
@@ -583,7 +595,8 @@ class DockWindow : Window
         if (item.Id != Shell.Launcher && !folder) launcher?.Close();
         if (folder) { ToggleLauncher(item.Id, Left + item.X); return; }
         if (Media.IsVideo(item.Id)) { ToggleVideo(item); return; }
-        if (item.Windows.Count == 0) { Open(item); return; }
+        if (item.Windows.Count == 0) { if (Missing(item)) ShowMenu(); else Open(item); return; }
+        if (settings.PickWindow && item.Windows.Count > 1) { quiet = null; ShowWindows(item); return; }
         if (!item.Windows.Contains(Shell.GetForegroundWindow())) Shell.Activate(item.Windows[0]);
         else if (item.Windows.Count == 1) Shell.Minimize(item.Windows[0]);
         else Shell.Activate(item.Windows[^1]); // 多個視窗時輪流切換
@@ -601,7 +614,33 @@ class DockWindow : Window
             case Widgets.Weather when settings.City == "": AskCity(); return;
             case Widgets.Weather: Shell.Launch("https://www.google.com/search?q=" + Uri.EscapeDataString(settings.City == Weather.Here ? "天氣" : "天氣 " + settings.City)); return;
         }
-        if (Shell.Launch(item.Id)) item.BounceTime = 0;
+        if (Shell.Launch(item.Id)) Jump(item);
+    }
+
+    /// <summary>釘選的檔案或資料夾已經被移走、刪除，或所在的磁碟沒有接上。</summary>
+    static bool Missing(Item item) => Path.IsPathFullyQualified(item.Id) && !Path.Exists(item.Id);
+
+    /// <summary>換成新的位置，順序不變。</summary>
+    void Relocate(Item item)
+    {
+        string? path;
+        if (Path.HasExtension(item.Id))
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = $"「{item.Name}」現在在哪裡？", FileName = Path.GetFileName(item.Id), Filter = $"相同類型|*{Path.GetExtension(item.Id)}|所有檔案|*.*" };
+            path = dialog.ShowDialog() == true ? Shell.Resolve(dialog.FileName) : null;
+        }
+        else
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = $"「{item.Name}」資料夾現在在哪裡？" };
+            path = dialog.ShowDialog() == true ? dialog.FolderName : null;
+        }
+        int at = items.IndexOf(item);
+        if (path == null || at < 0) return;
+        items.RemoveAt(at);
+        if (items.Find(i => i.Id.Equals(path, StringComparison.OrdinalIgnoreCase)) is not { } found) items.Insert(at, found = new(path, true));
+        else if (!found.Pinned) SetPinned(found, true);
+        if (settings.Slideshows.Remove(item.Id)) SetSlideshow(found, true);
+        SavePins();
         Wake();
     }
 
@@ -636,8 +675,12 @@ class DockWindow : Window
         if (!blocked && ++hoverTicks < (windows == null ? 4 : 2)) return;
         hoverTicks = 0;
         CloseWindowPreview();
-        if (wanted == null || wanted.Windows.Count == 0) return;
-        windows = new(wanted, Left + wanted.X, Top + IconBottom - size * Zoom - 12, screen, dark, dpi, () => { quiet = wanted; CloseWindowPreview(); });
+        if (wanted?.Windows.Count > 0) ShowWindows(wanted);
+    }
+
+    void ShowWindows(Item item)
+    {
+        windows = new(item, Left + item.X, Top + IconBottom - size * Magnify - 12, screen, dark, dpi, () => { quiet = item; CloseWindowPreview(); });
         windows.Show();
         Wake();
     }
@@ -702,7 +745,7 @@ class DockWindow : Window
         {
             var files = (string[])e.Data.GetData(DataFormats.FileDrop); // 原始路徑：丟掉捷徑時只刪捷徑，不會動到原本的程式
             if (target.Id == Shell.RecycleBin) Shell.Recycle(files);
-            else if (Shell.Launch(target.Id, string.Join(' ', files.Select(f => $"\"{f}\"")))) target.BounceTime = 0;
+            else if (Shell.Launch(target.Id, string.Join(' ', files.Select(f => $"\"{f}\"")))) Jump(target);
             return;
         }
         foreach (var id in e.Data.GetData(Launcher.DragFormat) is string app ? [app] : Shell.DroppedIds(e.Data))
@@ -714,7 +757,9 @@ class DockWindow : Window
         }
     }
 
-    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e) => ShowMenu();
+
+    void ShowMenu()
     {
         var menu = new ContextMenu
         {
@@ -727,7 +772,12 @@ class DockWindow : Window
 
         if (hover is { } item)
         {
-            if (item.Id == Widgets.Music)
+            if (Missing(item))
+            {
+                entries.Add(Directory.Exists(Path.GetPathRoot(item.Id)) ? "找不到這個項目" : "所在的磁碟沒有接上", () => { }).IsEnabled = false;
+                entries.Add("重新指定位置⋯", () => Relocate(item));
+            }
+            else if (item.Id == Widgets.Music)
             {
                 entries.Add(Player.Playing ? "暫停" : "播放", () => Player.Command(0));
                 entries.Add("上一首", () => Player.Command(-1));
@@ -807,6 +857,21 @@ class DockWindow : Window
         entries.AddSlider("大小", 36, 88, BaseSize, value => { settings.DockSize = value; Wake(); });
         entries.AddSlider("透明度", 0, 1, settings.Transparency, value => { settings.Transparency = value; Wake(); });
         entries.Add("視窗不擋住 Dock", () => { settings.ReserveSpace = !settings.ReserveSpace; settings.Save(); }, settings.ReserveSpace);
+        entries.Add("點圖示時列出視窗", () => { settings.PickWindow = !settings.PickWindow; settings.Save(); }, settings.PickWindow);
+        entries.Add("減少動態效果", () =>
+        {
+            settings.ReduceMotion = !settings.ReduceMotion;
+            settings.Save();
+            foreach (var item in items) (item.Tile, item.BounceTime) = (null, -1); // 圖示大小改變，重新產生
+            Wake();
+        }, settings.ReduceMotion);
+        entries.Add($"啟動台快速鍵（{(settings.LauncherKey == "" ? "停用" : settings.LauncherKey + (hotkey.Works ? "" : "，已被其他程式使用"))}）⋯", () =>
+        {
+            settings.LauncherKey = hotkey.Ask() ?? settings.LauncherKey;
+            settings.Save();
+            hotkey.Set(settings.LauncherKey);
+            if (settings.LauncherKey != "" && !hotkey.Works) MessageBox.Show($"{settings.LauncherKey} 已被其他程式使用，請換一組。", "MiniDock");
+        });
         entries.Add("自動檢查更新", () => { settings.AutoUpdate = !settings.AutoUpdate; settings.Save(); }, settings.AutoUpdate);
         entries.Add($"檢查更新（目前 v{Updater.Current}）", () => Updater.Check(settings, true));
         entries.Add("頂部選單列", () => { settings.MenuBar = !settings.MenuBar; settings.Save(); }, settings.MenuBar);

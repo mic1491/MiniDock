@@ -318,11 +318,27 @@ class MenuBar : Window
         items.Add(new Separator());
         items.Add("其他網路⋯", () => Shell.Launch("ms-availablenetworks:"));
         items.Add("網路設定", () => Shell.Launch("ms-settings:network"));
+        items.Add("網路優化（WinOptSuite）", OpenWinOptSuite);
         if (!scan) return;
         await Task.Delay(3000);
         if (!network.IsSubmenuOpen) return;
         items.Clear();
         WifiMenu(items, false);
+    }
+
+    void OpenWinOptSuite()
+    {
+        if (!System.IO.File.Exists(settings.WinOptSuite))
+        {
+            var answer = MessageBox.Show("網路優化由 WinOptSuite 提供。已經下載了嗎？\n\n是：選擇程式的位置\n否：打開下載頁面", "MiniDock", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.No) Shell.Launch("https://github.com/mic1491/WinOptSuite/releases");
+            if (answer != MessageBoxResult.Yes) return;
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "選擇 WinOptSuite", Filter = "程式|*.exe" };
+            if (dialog.ShowDialog() != true) return;
+            settings.WinOptSuite = dialog.FileName;
+            settings.Save();
+        }
+        Shell.Launch(settings.WinOptSuite);
     }
 
     void BluetoothMenu(ItemCollection items)
